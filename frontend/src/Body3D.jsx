@@ -21,7 +21,7 @@ function useFitDistance() {
   }, [size, camera])
 }
 
-function Rig({ focus, controls }) {
+function Rig({ focus, controls, reducedMotion }) {
   const { camera } = useThree()
   const fit = useFitDistance()
   const goal = useRef(null)
@@ -33,15 +33,16 @@ function Rig({ focus, controls }) {
   }, [focus, fit])
   useFrame(() => {
     if (!goal.current || !controls.current) return
-    camera.position.lerp(goal.current.pos, .065)
-    controls.current.target.lerp(goal.current.tgt, .085)
+    const k = reducedMotion ? 1 : .065
+    camera.position.lerp(goal.current.pos, k)
+    controls.current.target.lerp(goal.current.tgt, reducedMotion ? 1 : .085)
     controls.current.update()
     if (camera.position.distanceTo(goal.current.pos) < .02) goal.current = null
   })
   return null
 }
 
-function ParticleBody({ wholeMarker, wholeSelected }) {
+function ParticleBody({ wholeMarker, wholeSelected, reducedMotion }) {
   const { scene } = useGLTF('/human.glb')
   const aura = useRef()
   const { geo, mesh } = useMemo(() => {
@@ -65,7 +66,7 @@ function ParticleBody({ wholeMarker, wholeSelected }) {
   }, [scene])
   useFrame(({ clock }) => {
     if (aura.current) aura.current.opacity =
-      (wholeSelected ? .30 : .13) + .07 * Math.sin(clock.elapsedTime * 2.4)
+      (wholeSelected ? .30 : .13) + (reducedMotion ? 0 : .07 * Math.sin(clock.elapsedTime * 2.4))
   })
   return (
     <group>
@@ -89,11 +90,11 @@ function ParticleBody({ wholeMarker, wholeSelected }) {
   )
 }
 
-function Marker({ m, selected, onSelect }) {
+function Marker({ m, selected, onSelect, reducedMotion }) {
   const ref = useRef()
   useFrame(({ clock }) => {
     if (ref.current) {
-      const s = 1 + .25 * Math.sin(clock.elapsedTime * 3)
+      const s = reducedMotion ? 1 : 1 + .25 * Math.sin(clock.elapsedTime * 3)
       ref.current.scale.setScalar(selected ? s * 1.5 : s)
     }
   })
@@ -120,7 +121,7 @@ function Marker({ m, selected, onSelect }) {
           <meshBasicMaterial color={m.color} transparent opacity={.9} side={THREE.DoubleSide} />
         </mesh>
       )}
-      <Html center distanceFactor={8} position={m.labelPos} zIndexRange={[20, 0]}>
+      {m.label !== false && (<Html center distanceFactor={8} position={m.labelPos} zIndexRange={[20, 0]}>
         <button onClick={() => onSelect(m)} aria-label={`${m.organ}: ${m.name}`}
           style={{ background: selected ? m.color : 'rgba(10,22,48,.78)',
             color: selected ? '#0A1630' : '#EAF4FF', border: `1px solid ${m.color}`,
@@ -128,27 +129,28 @@ function Marker({ m, selected, onSelect }) {
             cursor: 'pointer', backdropFilter: 'blur(6px)', whiteSpace: 'nowrap' }}>
           {m.organ}
         </button>
-      </Html>
+      </Html>)}
     </group>
   )
 }
 
-export default function Body3D({ markers, selected, onSelect }) {
+export default function Body3D({ markers = [], selected = null, onSelect = () => {}, reducedMotion = false, loadingLabel = "Loading…", autoRotate = false }) {
   const controls = useRef()
   const whole = markers.find((m) => m.whole)
   return (
     <Canvas camera={{ position: [0, CENTER_Y, 6.4], fov: 40 }} dpr={[1, 2]}
       gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}
       onPointerMissed={() => onSelect(null)}>
-      <Suspense fallback={<Html center><span style={{ color: '#9db8d8', font: '14px Inter' }}>Body load ho raha hai…</span></Html>}>
-        <ParticleBody wholeMarker={whole} wholeSelected={selected?.id === whole?.id} />
+      <Suspense fallback={<Html center><span style={{ color: '#9db8d8', font: '14px Inter' }}>{loadingLabel}</span></Html>}>
+        <ParticleBody wholeMarker={whole} wholeSelected={selected?.id === whole?.id} reducedMotion={reducedMotion} />
       </Suspense>
       {markers.map((m) => (
-        <Marker key={m.id} m={m} selected={selected?.id === m.id} onSelect={onSelect} />
+        <Marker key={m.id} m={m} selected={selected?.id === m.id} onSelect={onSelect} reducedMotion={reducedMotion} />
       ))}
-      <OrbitControls ref={controls} enablePan={false} enableDamping dampingFactor={.08}
+      <OrbitControls ref={controls} enablePan={false} enableDamping={!reducedMotion} dampingFactor={.08}
+        autoRotate={autoRotate && !reducedMotion} autoRotateSpeed={1.2}
         minDistance={1.3} maxDistance={9} rotateSpeed={.7} target={[0, CENTER_Y, 0]} />
-      <Rig focus={selected} controls={controls} />
+      <Rig focus={selected} controls={controls} reducedMotion={reducedMotion} />
     </Canvas>
   )
 }
