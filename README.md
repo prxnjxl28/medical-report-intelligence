@@ -5,7 +5,24 @@ kya badha/gata hai, possible reasons, aur control kaise kare.
 **Educational tool hai, diagnosis nahi** — har output par doctor-confirm disclaimer,
 critical values par urgent flag, dawai/dose kabhi suggest nahi karta.
 
-## Chalao (zero dependency)
+## Chalao — React + Vite + FastAPI (naya, 28 Dec 2026)
+```bash
+# backend (FastAPI, wahi API contract jo server.py ka tha)
+python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
+cd backend && ../.venv/bin/uvicorn app:app --port 8000
+# frontend dev (Vite :5173, /api proxy -> :8000)
+cd frontend && npm install && npm run dev
+# prod: npm run build -> FastAPI (aur zero-dep server.py bhi)
+# frontend/dist ko / par serve karta hai
+```
+React UI (`frontend/src/App.jsx`) me purani saari cheezein hain: upload/paste/
+demo/manual, age/sex/pregnancy, cards/overview/urgent/trend, prescription
+text+photo, upar-neeche safety disclaimer. Purana single-file UI
+`frontend/legacy.html` me bacha hai (dist na ho to server.py wahi deta hai).
+FastAPI wrapper `backend/app.py`: `/api/health` extra, baaki endpoints,
+response shape aur status codes server.py jaise hi; CORS sirf Vite dev ke liye.
+
+## Chalao (zero dependency, purana tareeka ab bhi chalta hai)
 ```bash
 cd backend && python3 server.py   # http://localhost:8000
 python3 ../tests/test_engine.py               # 6 tests
@@ -13,6 +30,7 @@ python3 ../tests/test_extract_prescription.py # 8 tests
 python3 ../tests/test_ocr_kb_meds.py         # 5 tests (OCR live agar tesseract ho)
 python3 ../tests/test_maximise.py             # 7 tests (counts/age-sex/Rx upload)
 python3 ../tests/test_scale.py                # 245 hand-written cases + integrity sweep
+../.venv/bin/python ../tests/test_fastapi_app.py  # 5 FastAPI contract tests
 # kul 26 test functions + 245 scale cases (parse 110 + status 40 +
 # medicine 82 + dose-safety 10 + safety 3) + har param/dawai ki
 # integrity sweep (321 + 515) — sab pass
@@ -64,8 +82,9 @@ Optional tools (ho to auto-use, na ho to graceful fallback):
   haath ki likhai galat padhne ki warning ke saath. UI me prescription
   card me file upload hai
 - **Parser:** pasted/OCR report text se values auto-extract (BP 138/88 samet)
-- **UI:** upload/paste/manual/demo entry, prescription section, red-amber-green
-  cards, overview counts, urgent banner, save karke trend ↑↓ (`frontend/index.html`)
+- **UI:** React+Vite (`frontend/src/App.jsx`) — upload/paste/manual/demo entry,
+  prescription section, red-amber-green cards, overview counts, urgent banner,
+  save karke trend ↑↓, disclaimer upar+neeche; legacy `frontend/legacy.html`
 - **API:** `GET /api/params`, `POST /api/analyze {values, age?, sex?, pregnant?}`,
   `POST /api/parse`, `POST /api/upload` (multipart `file=` ya JSON
   `{filename, data_base64}`, 10 MB limit), `POST /api/prescription {text}`,
@@ -75,7 +94,16 @@ Optional tools (ho to auto-use, na ho to graceful fallback):
 1. Real (gande/tilted) photo reports + handwritten Rx par OCR accuracy test
    (is machine par OCR engine installed nahi — code ready, graceful fallback;
    `pip install rapidocr-onnxruntime` ya tesseract se live ho jayega)
-2. FastAPI + Postgres + React port, user accounts, report history charts
+2. Postgres + user accounts, report history charts (FastAPI + React port ho gaya)
 3. Hindi voice explain; qualitative tests (HIV/HBsAg/dengue card) ka alag flow
 4. Synthetic dataset (Kaggle/LabReport Replay) par extraction accuracy test
 5. GitHub repo (`prxnjxl28/medical-report-intelligence`) me ye MVP merge/push
+
+## 3D body hero
+React Three Fiber particle figure sampled from one smooth continuous human
+mesh (`frontend/public/human.glb`, single component, neck/joints/hands/feet).
+Regenerate it with `node frontend/tools/generate-human-glb.mjs` (SDF +
+marching tetrahedra). Drag rotates; tapping Blood/Pancreas flies the camera
+there and opens the draggable bottom sheet (value, unit, normal-band range
+bar, one-line explanation). CRP is a whole-body marker — the full figure
+glows in its status colour, since inflammation is not localised to one spot.
