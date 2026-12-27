@@ -1,13 +1,118 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
-</html>
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Medical Report Intelligence</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0b1f17;color:#f2efe6;margin:0;padding:20px}
+.wrap{max-width:900px;margin:auto}h1{font-size:28px}.sub{color:#a8c3b4}
+.card{background:#122b20;border:1px solid #1e4231;border-radius:14px;padding:16px;margin:12px 0}
+textarea,input,select{background:#0b1f17;color:#f2efe6;border:1px solid #1e4231;border-radius:8px;padding:9px}
+textarea{width:100%;min-height:130px;box-sizing:border-box}
+button{background:#0b6b4f;color:#fff;border:0;border-radius:9px;padding:10px 16px;cursor:pointer;font-weight:600}
+button.ghost{background:transparent;border:1px solid #2c5a44}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center}
+.badge{padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700}
+.normal{background:#14532d}.borderline{background:#713f12}.attention{background:#7c2d12}.critical{background:#991b1b}
+small{color:#a8c3b4}ul{margin:6px 0;padding-left:18px}.urgent{background:#991b1b;padding:12px;border-radius:10px}
+</style></head><body><div class="wrap">
+<h1>🩺 Medical Report Intelligence</h1>
+<p class="sub">Report ke levels simple language me — kya dikkat ho sakti hai, kyun badha/gata, control kaise kare.</p>
+<div class="card"><b>1) Report PDF / photo upload karo</b>
+<small>PDF se text auto niklega; photo ke liye server par OCR (tesseract) chahiye.
+Values pehle dikhengi — <b>confirm karke</b> hi aage badho, auto-analysis nahi hota.</small>
+<div class="row"><input type="file" id="file" accept=".pdf,image/*">
+<button onclick="uploadFile()">Upload karke values nikalo</button></div>
+<div id="uploadmsg"></div></div>
+<div class="card"><b>Ya report text paste karo</b> <small>(PDF se copy, ya photo ka OCR text)</small>
+<textarea id="text" placeholder="Hemoglobin 10.2 g/dL&#10;Fasting Blood Sugar 118 mg/dL&#10;TSH 6.8 ..."></textarea>
+<div class="row"><button onclick="parseText()">Values nikalo</button>
+<button class="ghost" onclick="demo()">Demo report try karo</button></div>
+<div id="confirm"></div></div>
+<div class="card"><b>Apni jaankari (range sahi lagega)</b>
+<small>Umar/sex se normal range badalta hai (jaise Hb, creatinine). Report par chhapi range phir bhi sabse upar.</small>
+<div class="row"><input id="age" type="number" min="0" max="120" placeholder="Umar (saal)" style="width:120px">
+<select id="sex"><option value="">Sex chuno</option><option value="female">Aurat (Female)</option><option value="male">Mard (Male)</option></select>
+<label><small><input type="checkbox" id="pregnant"> Pregnancy</small></label></div></div>
+<div class="card"><b>2) Ya manually add karo</b>
+<div class="row"><select id="param"></select><input id="val" type="number" step="any" placeholder="value">
+<button class="ghost" onclick="addManual()">Add</button></div>
+<div id="picked"></div>
+<div class="row"><button onclick="run()">Report samjhao →</button>
+<button class="ghost" onclick="saveReport()">Save (trend ke liye)</button></div></div>
+<div id="out"></div>
+<div class="card"><b>3) Prescription samjho</b>
+<small>Dawai kis kaam ki hai aur timing code (1-0-1, BD, HS…) ka matlab.
+<b>Dose yahan nahi bataya jata</b> — doctor ki likhi dose/timing hi follow karo.</small>
+<div class="row"><input type="file" id="rxfile" accept=".pdf,image/*">
+<button onclick="uploadRx()">Photo/PDF se padho (OCR)</button></div>
+<small>OCR text neeche aayega — <b>dawai ke naam paper se mila ke confirm karo</b>, haath ki likhai galat padh sakta hai.</small>
+<textarea id="rx" placeholder="Tab Dolo 1-0-1 khane ke baad&#10;Tab Pantocid OD subah&#10;Tab Telma OD"></textarea>
+<div class="row"><button onclick="explainRx()">Prescription samjhao</button></div>
+<div id="rxmsg"></div>
+<div id="rxout"></div></div>
+<p><small>⚠️ Ye educational tool hai, diagnosis nahi. Possible reasons diye jaate hain — doctor se confirm karo.
+Critical value par turant doctor/emergency. Dawai/dose kabhi khud se mat badlo.</small></p>
+</div><script>
+let values={}, PARAMS=[];
+fetch('/api/params').then(r=>r.json()).then(ps=>{PARAMS=ps;
+ document.getElementById('param').innerHTML=ps.map(p=>`<option value="${p.id}">${p.category} · ${p.name} (${p.unit})</option>`).join('')});
+const name=id=>(PARAMS.find(p=>p.id==id)||{}).name||id;
+function showPicked(){document.getElementById('picked').innerHTML=
+ Object.entries(values).map(([k,v])=>`<span class="badge borderline">${name(k)}: ${v}</span>`).join(' ')||'<small>Abhi koi value nahi</small>'}
+async function parseText(){const t=document.getElementById('text').value;
+ const r=await fetch('/api/parse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
+ const d=await r.json();values={...values,...d.values};showPicked();
+ document.getElementById('confirm').innerHTML=`<small>${Object.keys(d.values).length} values mile. ⚠️ ${d.note}</small>`}
+function demo(){document.getElementById('text').value=
+`Hemoglobin 10.2 g/dL\nWBC 12500 /uL\nPlatelets 1.1 lakh/uL\nFasting Blood Sugar 118 mg/dL\nHbA1c 6.1 %\nTotal Cholesterol 232 mg/dL\nLDL 148 mg/dL\nHDL 36 mg/dL\nSGPT 68 U/L\nCreatinine 1.1 mg/dL\nTSH 6.8 uIU/mL\nVitamin D 14 ng/mL\nVitamin B12 160 pg/mL\nBP 138/88 mmHg\nSpO2 97 %`;parseText()}
+async function uploadFile(){const f=document.getElementById('file').files[0];
+ if(!f)return alert('Pehle PDF/photo chuno');
+ const fd=new FormData();fd.append('file',f);
+ const r=await fetch('/api/upload',{method:'POST',body:fd});const d=await r.json();
+ const msg=document.getElementById('uploadmsg');
+ if(d.error){msg.innerHTML=`<small>⚠️ ${d.error}</small>`;return}
+ if(d.text)document.getElementById('text').value=d.text;
+ values={...values,...(d.values||{})};showPicked();
+ msg.innerHTML=`<small>${d.kind} · ${d.method} · ${Object.keys(d.values||{}).length} values mile.
+ ${d.warning?'⚠️ '+d.warning+' ':''}⚠️ ${d.note}</small>`}
+async function uploadRx(){const f=document.getElementById('rxfile').files[0];
+ if(!f)return alert('Pehle prescription photo/PDF chuno');
+ const fd=new FormData();fd.append('file',f);
+ const r=await fetch('/api/prescription/upload',{method:'POST',body:fd});const d=await r.json();
+ const msg=document.getElementById('rxmsg');
+ if(d.error){msg.innerHTML=`<small>⚠️ ${d.error}</small>`;return}
+ if(d.text)document.getElementById('rx').value=d.text;
+ msg.innerHTML=`<small>${d.kind} · ${d.method} · ${d.count} dawai mili.
+ ${d.warning?'⚠️ '+d.warning+' ':''}⚠️ ${d.note}</small>`;
+ renderRx(d)}
+async function explainRx(){const t=document.getElementById('rx').value;
+ const r=await fetch('/api/prescription',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
+ const d=await r.json();renderRx(d)}
+function renderRx(d){
+ document.getElementById('rxout').innerHTML=
+ (d.medicines.length?d.medicines.map(m=>`<div class="card"><b>${m.medicine}</b>
+  <small>(${m.matched_as})</small><p>${m.purpose}</p>
+  <p><b>Timing:</b> ${m.general_timing}</p>
+  ${m.timing_codes_on_prescription.length?`<p><b>Prescription code:</b> ${m.timing_codes_on_prescription.join(' · ')}</p>`:''}
+  ${m.cautions.length?`<b>Dhyaan do:</b><ul>${m.cautions.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</div>`).join('')
+ :'<small>Koi jaani-pehchani dawai nahi mili — naam doctor/pharmacist se confirm karo.</small>')
+ +`<p><small>${d.note}<br>${d.disclaimer}</small></p>`}
+function addManual(){const id=document.getElementById('param').value,v=parseFloat(document.getElementById('val').value);
+ if(!isNaN(v)){values[id]=v;showPicked()}}
+async function run(){if(!Object.keys(values).length)return alert('Pehle values add karo');
+ const age=parseFloat(document.getElementById('age').value);
+ const r=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values,age:isNaN(age)?null:age,sex:document.getElementById('sex').value||null,pregnant:document.getElementById('pregnant').checked})});
+ const d=await r.json();const prev=JSON.parse(localStorage.getItem('mri_prev')||'{}');
+ let h=d.urgent.length?`<div class="urgent">🚨 Critical: ${d.urgent.join(', ')} — turant doctor/emergency se sampark karo.</div>`:'';
+ h+=`<div class="card"><b>Overview:</b> 🔴 Critical ${d.counts.critical} · 🟠 Dhyaan do ${d.counts.attention} · 🟡 Borderline ${d.counts.borderline} · 🟢 Normal ${d.counts.normal}</div>`;
+ h+=d.cards.map(c=>{const tr=prev[c.id]!=null?(c.value>prev[c.id]?' ↑ pehle '+prev[c.id]:c.value<prev[c.id]?' ↓ pehle '+prev[c.id]:' = pehle jitna'):'';
+  return `<div class="card"><b>${c.name}</b> — ${c.value} ${c.unit}
+  <span class="badge ${c.severity}">${c.status.replace('_',' ')}</span>
+  <small>Normal: ${c.ref_low??'—'} – ${c.ref_high??'—'} ${c.unit}${c.range_profile?' ('+c.range_profile+' range)':''}${tr}</small>
+  <p>${c.meaning}</p>
+  ${c.possible_reasons.length?`<b>Possible reasons:</b><ul>${c.possible_reasons.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}
+  ${c.severity!='normal'?`<b>Control kaise kare:</b><ul>${c.control.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</div>`}).join('');
+ h+=`<p><small>${d.disclaimer}</small></p>`;
+ document.getElementById('out').innerHTML=h;window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'})}
+function saveReport(){localStorage.setItem('mri_prev',JSON.stringify(values));alert('Save ho gaya — agli report me trend (↑↓) dikhega')}
+showPicked();
+</script></body></html>
