@@ -32,3 +32,6 @@ export const api = {
   },
 };
 export default api;
+
+export const validateFile = api.validateFile;
+
