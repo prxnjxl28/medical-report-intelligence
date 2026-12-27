@@ -1,109 +1,78 @@
-# Medical Report Intelligence — MVP
+# Medical Report Intelligence
 
-Report/prescription ke levels simple language me samjhata hai: kya normal hai,
-kya badha/gata hai, possible reasons, aur control kaise kare.
-**Educational tool hai, diagnosis nahi** — har output par doctor-confirm disclaimer,
-critical values par urgent flag, dawai/dose kabhi suggest nahi karta.
+Medical Report Intelligence explains laboratory reports and prescriptions in simple language: what is normal, what is high or low, possible reasons for abnormal values, and practical steps that may help control them.
 
-## Chalao — React + Vite + FastAPI (naya, 28 Dec 2026)
+**This is an educational tool, not a diagnostic service.** Every result includes a disclaimer advising users to confirm findings with a doctor. Critical values are flagged as urgent. The application never recommends medicines or dosages.
+
+## Getting Started — React, Vite, and FastAPI
+
 ```bash
-# backend (FastAPI, wahi API contract jo server.py ka tha)
-python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
+# Backend (FastAPI)
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt
 cd backend && ../.venv/bin/uvicorn app:app --port 8000
-# frontend dev (Vite :5173, /api proxy -> :8000)
-cd frontend && npm install && npm run dev
-# prod: npm run build -> FastAPI (aur zero-dep server.py bhi)
-# frontend/dist ko / par serve karta hai
-```
-React UI (`frontend/src/App.jsx`) me purani saari cheezein hain: upload/paste/
-demo/manual, age/sex/pregnancy, cards/overview/urgent/trend, prescription
-text+photo, upar-neeche safety disclaimer. Purana single-file UI
-`frontend/legacy.html` me bacha hai (dist na ho to server.py wahi deta hai).
-FastAPI wrapper `backend/app.py`: `/api/health` extra, baaki endpoints,
-response shape aur status codes server.py jaise hi; CORS sirf Vite dev ke liye.
 
-## Chalao (zero dependency, purana tareeka ab bhi chalta hai)
+# Frontend development server (Vite on port 5173; /api proxies to port 8000)
+cd frontend && npm install && npm run dev
+
+# Production build
+cd frontend && npm run build
+```
+
+In production, FastAPI serves the built frontend from `frontend/dist`. The zero-dependency server described below serves the same build when it is present.
+
+The React interface (`frontend/src/App.jsx`) supports report upload, pasted text, demo data, and manual entry; age, sex, and pregnancy inputs; result cards, overview counts, urgent alerts, and saved trends; and prescription explanation from text or a photo. Safety disclaimers appear at the top and bottom of the interface. The original single-file interface is preserved as `frontend/legacy.html` and is served by `server.py` when no frontend build is available.
+
+The FastAPI wrapper (`backend/app.py`) adds `GET /api/health` and otherwise preserves the endpoints, response shapes, and status codes of `server.py`. CORS is enabled only for the Vite development server.
+
+## Getting Started — Zero-Dependency Server
+
 ```bash
 cd backend && python3 server.py   # http://localhost:8000
-python3 ../tests/test_engine.py               # 6 tests
-python3 ../tests/test_extract_prescription.py # 8 tests
-python3 ../tests/test_ocr_kb_meds.py         # 5 tests (OCR live agar tesseract ho)
-python3 ../tests/test_maximise.py             # 7 tests (counts/age-sex/Rx upload)
-python3 ../tests/test_scale.py                # 245 hand-written cases + integrity sweep
-../.venv/bin/python ../tests/test_fastapi_app.py  # 5 FastAPI contract tests
-# kul 26 test functions + 245 scale cases (parse 110 + status 40 +
-# medicine 82 + dose-safety 10 + safety 3) + har param/dawai ki
-# integrity sweep (321 + 515) — sab pass
+
+python3 ../tests/test_engine.py
+python3 ../tests/test_extract_prescription.py
+python3 ../tests/test_ocr_kb_meds.py
+python3 ../tests/test_maximise.py
+python3 ../tests/test_scale.py
+../.venv/bin/python ../tests/test_fastapi_app.py
 ```
-Optional tools (ho to auto-use, na ho to graceful fallback):
-- `pdftotext` (poppler) — PDF text extraction; na ho to pure-Python fallback
-- `tesseract` ya `rapidocr-onnxruntime` (pip) — photo/scanned-PDF OCR;
-  dono na ho to UI saaf bolta hai "text paste karo / PDF do" (code change nahi chahiye).
-  Live test verified: synthetic report image + scanned PDF dono se 8/8 values
-  sahi parse hue (RapidOCR, 28 Dec 2026). Is machine par apt se tesseract
-  install nahi ho paya (apt update network par atka) — RapidOCR fallback isiliye joda
 
-## Kya hai MVP me
-- **Knowledge base:** 321 parameters (CBC, Sugar/HbA1c, Lipid, Liver, Kidney,
-  Electrolytes/ABG, Thyroid, Vitamins/Minerals, Vitals, Inflammation/Heart,
-  Hormones, Coagulation, Autoimmune, Tumor Markers, Urine, Infection,
-  Respiratory, Pancreas/GI, Bone, CSF, Fertility, Pregnancy, Drug Levels) —
-  normal range, matlab, low/high ke possible reasons, control tips
-  (`backend/kb.py` + `backend/kb_extra.py` + `backend/kb_extra2.py`).
-  Qualitative tests (HIV/HBsAg) jaan-boojh kar nahi — sirf numeric;
-  index/titre/score tests par lab-scale caveat meaning me likha hai
-- **Age/sex/pregnancy ranges:** 51 params par profile override
-  (female/male/child/teen/senior/pregnant — jaise female Hb 12-15.5,
-  child creatinine/ALP, pregnancy TSH/Hb, female testosterone);
-  UI me umar/sex/pregnancy input, card par range profile dikhta hai.
-  Report ki printed range phir bhi sabse upar (`kb.get_range`)
-- **Rule engine:** normal / borderline / attention / critical severity,
-  report ki printed range ko priority (`backend/engine.py`)
-- **PDF upload:** `pdftotext -layout`, fallback pure-Python extractor
-  (FlateDecode + Tj/TJ) — scanned PDF par saaf warning (`backend/extract.py`)
-- **Photo OCR:** tesseract ho to OCR (PIL grayscale preprocessing), na ho to
-  structured `ocr_unavailable` + paste/PDF guidance — chup-chaap fail nahi.
-  Synthetic report image par live OCR test `tests/test_ocr_kb_meds.py` me hai
-- **Scanned PDF OCR:** text na mile to pdftoppm se pehle 5 page image bana ke
-  OCR (`pdftoppm+ocr` method); tools na ho to saaf guidance
-- **User-confirm step:** upload/OCR values sirf dikhti hain, auto-analyze
-  kabhi nahi; user report se mila ke confirm kare tabhi analysis
-- **Prescription explain:** 515 common India medicines (brand aliases samet —
-  Dolo, Pantocid, Telma, Glycomet, Monocef, Concor, Levipil, Sporidex,
-  Gleevec, Keytruda…) ka purpose + timing codes (1-0-1, OD/BD/TDS/HS/SOS…)
-  ka matlab; **dose explanation me kabhi echo/recommend nahi hota**
-  (`backend/prescription.py` + `backend/meds_extra.py` +
-  `backend/meds_extra2.py`). Combo dawai (Taxim-O, Foracort) single se
-  alag pehchani jati hai — overlap suppression hai. Badi KB par bhi tez
-  rahe isliye alias regex precompile hote hain (`engine.py`/`prescription.py`)
-- **Prescription photo OCR → explain:** `POST /api/prescription/upload`
-  photo/PDF leta hai, OCR/text nikaal ke dawai samjhata hai; OCR text
-  user ko naam confirm karne ke liye dikhta hai (`needs_user_confirmation`),
-  haath ki likhai galat padhne ki warning ke saath. UI me prescription
-  card me file upload hai
-- **Parser:** pasted/OCR report text se values auto-extract (BP 138/88 samet)
-- **UI:** React+Vite (`frontend/src/App.jsx`) — upload/paste/manual/demo entry,
-  prescription section, red-amber-green cards, overview counts, urgent banner,
-  save karke trend ↑↓, disclaimer upar+neeche; legacy `frontend/legacy.html`
-- **API:** `GET /api/params`, `POST /api/analyze {values, age?, sex?, pregnant?}`,
-  `POST /api/parse`, `POST /api/upload` (multipart `file=` ya JSON
-  `{filename, data_base64}`, 10 MB limit), `POST /api/prescription {text}`,
-  `POST /api/prescription/upload` (multipart/JSON base64)
+The test suite contains 26 test functions, 245 hand-written scale cases (110 parsing, 40 status, 82 medicine, 10 dose-safety, and 3 safety cases), and an integrity sweep across all 321 parameters and 515 medicines.
 
-## Agle steps (plan file dekho)
-1. Real (gande/tilted) photo reports + handwritten Rx par OCR accuracy test
-   (is machine par OCR engine installed nahi — code ready, graceful fallback;
-   `pip install rapidocr-onnxruntime` ya tesseract se live ho jayega)
-2. Postgres + user accounts, report history charts (FastAPI + React port ho gaya)
-3. Hindi voice explain; qualitative tests (HIV/HBsAg/dengue card) ka alag flow
-4. Synthetic dataset (Kaggle/LabReport Replay) par extraction accuracy test
-5. GitHub repo (`prxnjxl28/medical-report-intelligence`) me ye MVP merge/push
+### Optional Tools
 
-## 3D body hero
-React Three Fiber particle figure sampled from one smooth continuous human
-mesh (`frontend/public/human.glb`, single component, neck/joints/hands/feet).
-Regenerate it with `node frontend/tools/generate-human-glb.mjs` (SDF +
-marching tetrahedra). Drag rotates; tapping Blood/Pancreas flies the camera
-there and opens the draggable bottom sheet (value, unit, normal-band range
-bar, one-line explanation). CRP is a whole-body marker — the full figure
-glows in its status colour, since inflammation is not localised to one spot.
+Optional tools are used automatically when available, with graceful fallbacks otherwise:
+
+- `pdftotext` (Poppler) for PDF text extraction, with a pure-Python fallback.
+- `tesseract` or `rapidocr-onnxruntime` for photo and scanned-PDF OCR. When neither is available, the interface clearly asks the user to paste text or upload a text-based PDF instead of failing silently.
+
+OCR was verified live on a synthetic report image and a scanned PDF, correctly parsing 8 of 8 values in each case (RapidOCR, 28 December 2026).
+
+## Features
+
+- **Knowledge base:** 321 parameters covering complete blood count, blood sugar and HbA1c, lipids, liver and kidney function, electrolytes and blood gases, thyroid, vitamins and minerals, vitals, inflammation and cardiac markers, hormones, coagulation, autoimmune markers, tumour markers, urine tests, infections, respiratory tests, pancreas and gastrointestinal tests, bone health, cerebrospinal fluid, fertility, pregnancy, and drug levels. Each entry includes a normal range, a plain-language explanation, possible reasons for low and high values, and control tips (`backend/kb.py`, `backend/kb_extra.py`, `backend/kb_extra2.py`). Qualitative tests such as HIV and HBsAg are intentionally excluded; only numeric results are supported. Index, titre, and score-based tests include a caveat that interpretation depends on the laboratory's scale.
+- **Age-, sex-, and pregnancy-specific ranges:** Profile-based range overrides for 51 parameters (female, male, child, teenager, senior, and pregnancy — for example, female haemoglobin, paediatric creatinine and alkaline phosphatase, pregnancy TSH and haemoglobin, and female testosterone). The interface collects age, sex, and pregnancy status and shows which range profile was applied. A range printed on the report itself always takes priority (`kb.get_range`).
+- **Rule engine:** Classifies each value as normal, borderline, attention, or critical, prioritising the range printed on the report (`backend/engine.py`).
+- **PDF upload:** Text extraction via `pdftotext -layout`, with a pure-Python fallback extractor (FlateDecode with Tj/TJ operators) and a clear warning for scanned PDFs (`backend/extract.py`).
+- **Photo OCR:** Uses Tesseract with Pillow-based greyscale preprocessing when available; otherwise returns a structured `ocr_unavailable` response with guidance to paste text or upload a PDF. A live OCR test on a synthetic report image is included in `tests/test_ocr_kb_meds.py`.
+- **Scanned PDF OCR:** When a PDF contains no extractable text, the first five pages are rendered with `pdftoppm` and passed through OCR. Clear guidance is returned when the required tools are unavailable.
+- **User confirmation step:** Values extracted from uploads or OCR are shown for review and are never analysed automatically. Analysis runs only after the user confirms the values against the original report.
+- **Prescription explanation:** Explains the purpose of 515 common medicines available in India, including brand aliases (for example Dolo, Pantocid, Telma, Glycomet, Monocef, Concor, Levipil, Sporidex, Gleevec, and Keytruda), and the meaning of timing codes such as 1-0-1, OD, BD, TDS, HS, and SOS. **Dosages are never echoed or recommended in explanations** (`backend/prescription.py`, `backend/meds_extra.py`, `backend/meds_extra2.py`). Combination medicines such as Taxim-O and Foracort are recognised separately from their individual components through overlap suppression. Alias patterns are precompiled so matching remains fast as the knowledge base grows.
+- **Prescription photo OCR:** `POST /api/prescription/upload` accepts a photo or PDF, extracts the text, and explains the medicines found. The extracted text is shown so the user can confirm medicine names (`needs_user_confirmation`), together with a warning that handwriting may be misread. The interface includes a file upload in the prescription section.
+- **Report parser:** Automatically extracts values from pasted or OCR-derived report text, including blood pressure readings such as 138/88.
+- **Interface:** React and Vite (`frontend/src/App.jsx`) with upload, paste, manual, and demo entry; a prescription section; red–amber–green result cards; overview counts; an urgent-results banner; saved results with trend indicators; and disclaimers at the top and bottom. The legacy interface remains available at `frontend/legacy.html`.
+- **API:** `GET /api/params`; `POST /api/analyze` with `{values, age?, sex?, pregnant?}`; `POST /api/parse`; `POST /api/upload` (multipart `file=` or JSON `{filename, data_base64}`, 10 MB limit); `POST /api/prescription` with `{text}`; and `POST /api/prescription/upload` (multipart or JSON base64).
+
+## 3D Body Hero
+
+The hero section renders a particle human figure with React Three Fiber, sampled from a single smooth, continuous human mesh (`frontend/public/human.glb`, one connected component including neck, joints, hands, and feet). The mesh can be regenerated with `node frontend/tools/generate-human-glb.mjs` (signed distance field with marching tetrahedra).
+
+Dragging rotates the figure. Tapping the Blood or Pancreas marker flies the camera to that region and opens a draggable bottom sheet showing the value, unit, a range bar with the normal band highlighted, and a one-line explanation. CRP is shown as a whole-body marker — the entire figure glows in its status colour — because inflammation is not localised to one spot.
+
+## Roadmap
+
+1. OCR accuracy testing on real-world photos (poor lighting, tilted reports) and handwritten prescriptions.
+2. PostgreSQL storage, user accounts, and report history charts.
+3. Hindi voice explanations and a dedicated flow for qualitative tests (for example HIV, HBsAg, and dengue rapid-card results).
+4. Extraction accuracy testing against synthetic datasets.
