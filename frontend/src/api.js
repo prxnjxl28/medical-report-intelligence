@@ -1,6 +1,6 @@
 const BASE = import.meta.env.VITE_API_BASE || '';
-const MAX_BYTES = 5 * 1024 * 1024;
-const ALLOWED = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg'];
+const MAX_BYTES = 10 * 1024 * 1024;
+const ALLOWED = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'text/plain'];
 async function handle(res) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || data.message || ('Request failed: ' + res.status));
@@ -17,7 +17,7 @@ function postFile(path, file, consent) {
 }
 export const api = {
   health: () => fetch(BASE + '/api/health').then(handle),
-  params: () => fetch(BASE + '/api/params').then(handle),
+  params: () => fetch(BASE + '/api/params').then(handle).then((d) => (Array.isArray(d) ? d : d.params || [])),
   parse: (text) => postJson('/api/parse', { text }),
   analyze: (values, age, sex, pregnant) => postJson('/api/analyze', { values, age, sex, pregnant }),
   upload: (file, consent) => postFile('/api/upload', file, consent),
@@ -27,11 +27,9 @@ export const api = {
     if (!file) return 'type';
     if (file.size > MAX_BYTES) return 'tooLarge';
     const name = (file.name || '').toLowerCase();
-    if (!ALLOWED.includes(file.type) && !/\.(pdf|png|jpe?g)$/.test(name)) return 'type';
+    if (!ALLOWED.includes(file.type) && !/\.(pdf|png|jpe?g|webp|txt)$/.test(name)) return 'type';
     return null;
   },
 };
 export default api;
-
 export const validateFile = api.validateFile;
-
