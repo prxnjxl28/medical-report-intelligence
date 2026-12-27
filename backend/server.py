@@ -17,7 +17,9 @@ from engine import analyze, parse_report_text
 from extract import extract_upload, MAX_UPLOAD_BYTES
 from prescription import explain_prescription, explain_prescription_upload
 
-FRONT = os.path.join(os.path.dirname(__file__), "..", "frontend", "index.html")
+FRONT_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend")
+DIST = os.path.join(FRONT_DIR, "dist")
+LEGACY = os.path.join(FRONT_DIR, "legacy.html")
 
 
 def parse_multipart(body: bytes, content_type: str):
@@ -56,9 +58,20 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/params":
             self._json([{k: p[k] for k in ("id", "name", "category", "unit", "low", "high")}
                         for p in PARAMS.values()])
-        elif self.path in ("/", "/index.html"):
-            b = open(FRONT, "rb").read()
-            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+        elif self.path == "/" or self.path.startswith("/assets/") or self.path in ("/index.html", "/human.glb"):
+            # Built React app (frontend/dist) if present, else legacy single-file UI.
+            import mimetypes
+            rel = "index.html" if self.path in ("/", "/index.html") else self.path.lstrip("/")
+            fp = os.path.normpath(os.path.join(DIST, rel))
+            if not (fp.startswith(os.path.normpath(DIST)) and os.path.isfile(fp)):
+                fp = LEGACY if rel == "index.html" else None
+            if not fp:
+                return self._json({"error": "not found"}, 404)
+            b = open(fp, "rb").read()
+            self.send_response(200)
+            ctype = "model/gltf-binary" if fp.endswith(".glb") else \
+                (mimetypes.guess_type(fp)[0] or "text/html; charset=utf-8")
+            self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
         else:
             self._json({"error": "not found"}, 404)
