@@ -103,6 +103,11 @@ _UNIT_FACTOR = {
     ("mg/day", "g/day"): 1000, ("mg/g", "ug/mg"): 1,
     ("copies/ml", "copies/l"): 0.001,
 }
+# "Thousands per microlitre" spellings used by many labs.
+for _u in ("thou/ul", "thou/cumm", "thou/mm3", "k/ul", "k/cumm", "k/mm3",
+           "thousand/ul", "thousand/cumm"):
+    _UNIT_FACTOR[("/ul", _u)] = _UNIT_FACTOR[("cells/ul", _u)] = 1000
+    _UNIT_FACTOR[("lakh/ul", _u)] = 0.01
 # Analyte-specific conversions (molar-mass dependent), reported -> KB unit.
 _PID_FACTOR = {}
 def _pid_factor(pids, unit, factor):
