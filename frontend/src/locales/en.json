@@ -35,6 +35,7 @@
     "analysing": "Preparing your results…",
     "help": "Check every value against your report. Correct or remove anything that looks wrong. Analysis starts only when you tap the button below.",
     "manualSource": "Entered by you",
+    "printedRange": "Range printed on your report: {{low}}–{{high}} {{unit}} (this range is used for your result)",
     "source": "From your report",
     "title": "Confirm these values"
   },
