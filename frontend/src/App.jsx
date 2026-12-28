@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, validateFile } from './api.js'
+import { isImageFile, recognizePhoto } from './ocr.js'
 import Body3D from './Body3D.jsx'
 
 const DEMO = `Hemoglobin 10.2 g/dL
@@ -70,6 +71,7 @@ export default function App() {
   const [rxMsg, setRxMsg] = useState('')
   const [rxResult, setRxResult] = useState(null)
   const [busy, setBusy] = useState('')
+  const [ocrPct, setOcrPct] = useState(null) // on-device photo OCR progress
   const ageNum = age === '' ? null : Number(age)
   const ageInvalid = ageNum !== null && (!Number.isFinite(ageNum) || ageNum < 0 || ageNum > 120)
   const [consent, setConsent] = useState(false)
@@ -107,6 +109,22 @@ export default function App() {
     if (bad) return setMsg(t(bad === 'tooLarge' ? 'privacy.fileTooLarge' : 'privacy.fileType'))
     setBusy('upload')
     try {
+      // Photo: read it on this device first — only the extracted text
+      // is sent for parsing. Server upload is only a fallback.
+      if (isImageFile(f)) {
+        try {
+          setOcrPct(0)
+          const ocrText = await recognizePhoto(f, (p) => setOcrPct(Math.round(p * 100)))
+          setOcrPct(null)
+          if (ocrText) {
+            setText(ocrText)
+            const d = await api.parse(ocrText)
+            merge(d.values, d.sources, d.ranges)
+            const n = Object.keys(d.values || {}).length
+            if (n) return setMsg(`${t('add.valuesFound', { count: n })} ${t('privacy.ocrOnDevice')} ${t('add.confirmNote')}`)
+          }
+        } catch { setOcrPct(null) /* fall through to server upload */ }
+      }
       const d = await api.upload(f, consent)
       if (d.code === 'rate_limited') return setMsg(t('privacy.rateLimited'))
       if (d.error) return setMsg(d.error)
@@ -145,6 +163,19 @@ export default function App() {
     if (bad) return setRxMsg(t(bad === 'tooLarge' ? 'privacy.fileTooLarge' : 'privacy.fileType'))
     setBusy('rxupload')
     try {
+      // Photo: on-device OCR first; names are shown for checking and
+      // nothing is explained until the user taps Explain.
+      if (isImageFile(f)) {
+        try {
+          setOcrPct(0)
+          const ocrText = await recognizePhoto(f, (p) => setOcrPct(Math.round(p * 100)))
+          setOcrPct(null)
+          if (ocrText) {
+            setRxText(ocrText); setRxResult(null)
+            return setRxMsg(`${t('prescription.ocrDone')} ${t('privacy.ocrOnDevice')}`)
+          }
+        } catch { setOcrPct(null) /* fall through to server upload */ }
+      }
       const d = await api.prescriptionUpload(f, rxConsent)
       if (d.code === 'rate_limited') return setRxMsg(t('privacy.rateLimited'))
       if (d.error) return setRxMsg(d.error)
@@ -288,7 +319,7 @@ export default function App() {
           <label className="check"><input type="checkbox" checked={rxConsent}
             onChange={(e) => setRxConsent(e.target.checked)} /> <small>{t('privacy.consent')}</small></label>
           <input type="file" ref={rxFileRef} accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif" aria-label={t('prescription.uploadTitle')} />
-          <button disabled={busy === 'rxupload' || !rxConsent} onClick={uploadRx}>{t('prescription.upload')}</button>
+          <button disabled={busy === 'rxupload' || !rxConsent} onClick={uploadRx}>{busy === 'rxupload' && ocrPct !== null ? t('privacy.ocrReading', { pct: ocrPct }) : t('prescription.upload')}</button>
         </div>
         {rxMsg && <p role="status"><small>{rxMsg}</small></p>}
       </section>
@@ -338,7 +369,7 @@ export default function App() {
             onChange={(e) => setConsent(e.target.checked)} /> <small>{t('privacy.consent')}</small></label>
           <div className="row">
             <input type="file" ref={fileRef} accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif" aria-label={t('add.uploadTitle')} />
-            <button disabled={busy === 'upload' || !consent} onClick={uploadFile}>{t('add.upload')}</button>
+            <button disabled={busy === 'upload' || !consent} onClick={uploadFile}>{busy === 'upload' && ocrPct !== null ? t('privacy.ocrReading', { pct: ocrPct }) : t('add.upload')}</button>
           </div>
         </section>
         <section className="card"><b>{t('add.pasteTitle')}</b>
