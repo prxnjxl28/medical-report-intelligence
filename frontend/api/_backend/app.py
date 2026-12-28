@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from kb import PARAMS
 from engine import analyze, parse_report_text, parse_report_details
 from extract import extract_upload
+from ml_model import classify_lines
 from prescription import explain_prescription, explain_prescription_upload
 from security import (AGE_ERROR, CONSENT_ERROR, GENERIC_ERROR, MAX_TEXT_CHARS,
                       MAX_UPLOAD_BYTES, TEXT_TOO_LARGE_ERROR, TOO_LARGE_ERROR,
@@ -94,7 +95,7 @@ def parse_route(body: TextIn, request: Request):
         return err
     if len(body.text or "") > MAX_TEXT_CHARS:
         return JSONResponse(TEXT_TOO_LARGE_ERROR, status_code=413)
-    return {**parse_report_details(body.text),
+    return {**parse_report_details(body.text), "ml_lines": classify_lines(body.text),
             "note": "Please confirm the values — OCR or pasted text can contain errors."}
 
 
@@ -104,7 +105,7 @@ def prescription_route(body: TextIn, request: Request):
         return err
     if len(body.text or "") > MAX_TEXT_CHARS:
         return JSONResponse(TEXT_TOO_LARGE_ERROR, status_code=413)
-    return explain_prescription(body.text)
+    return {**explain_prescription(body.text), "ml_lines": classify_lines(body.text)}
 
 
 async def _read_upload(request: Request):
