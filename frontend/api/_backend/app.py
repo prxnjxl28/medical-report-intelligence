@@ -21,7 +21,7 @@ from kb import PARAMS
 from engine import analyze, parse_report_text, parse_report_details
 from extract import extract_upload
 from ml_model import classify_lines
-from prescription import explain_prescription, explain_prescription_upload
+from prescription import explain_prescription, explain_prescription_upload, suggest_medicines
 from rag import answer_question, stats as rag_stats
 from security import (AGE_ERROR, CONSENT_ERROR, GENERIC_ERROR, MAX_TEXT_CHARS,
                       MAX_UPLOAD_BYTES, TEXT_TOO_LARGE_ERROR, TOO_LARGE_ERROR,
@@ -120,6 +120,16 @@ def prescription_route(body: TextIn, request: Request):
     if len(body.text or "") > MAX_TEXT_CHARS:
         return JSONResponse(TEXT_TOO_LARGE_ERROR, status_code=413)
     return {**explain_prescription(body.text), "ml_lines": classify_lines(body.text)}
+
+
+@app.post("/api/prescription/suggest")
+def prescription_suggest_route(body: TextIn, request: Request):
+    """Handwriting-OCR near-miss medicine suggestions (confirm-first)."""
+    if (err := _rate(request, "api")):
+        return err
+    if len(body.text or "") > MAX_TEXT_CHARS:
+        return JSONResponse(TEXT_TOO_LARGE_ERROR, status_code=413)
+    return suggest_medicines(body.text)
 
 
 async def _read_upload(request: Request):
