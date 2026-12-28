@@ -57,6 +57,9 @@ def analyze(values, age=None, sex=None, pregnant=False):
                                 raw.get("ref_high"), age, sex, pregnant))
         else:
             cards.append(assess(pid, raw, age=age, sex=sex, pregnant=pregnant))
+    from rag import explain_card  # lazy: rag imports kb/prescription
+    for c in cards:
+        c["rag"] = explain_card(c)
     order = {"critical": 0, "attention": 1, "borderline": 2, "normal": 3}
     cards.sort(key=lambda c: order[c["severity"]])
     counts = {s: sum(1 for c in cards if c["severity"] == s) for s in order}

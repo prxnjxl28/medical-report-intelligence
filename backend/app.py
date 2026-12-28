@@ -22,6 +22,7 @@ from engine import analyze, parse_report_text, parse_report_details
 from extract import extract_upload
 from ml_model import classify_lines
 from prescription import explain_prescription, explain_prescription_upload
+from rag import answer_question, stats as rag_stats
 from security import (AGE_ERROR, CONSENT_ERROR, GENERIC_ERROR, MAX_TEXT_CHARS,
                       MAX_UPLOAD_BYTES, TEXT_TOO_LARGE_ERROR, TOO_LARGE_ERROR,
                       RateLimiter, has_consent, rate_limit_error, valid_age)
@@ -54,7 +55,7 @@ class TextIn(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "params": len(PARAMS),
+    return {"ok": True, "params": len(PARAMS), "rag": rag_stats(),
             "disclaimer": "Educational tool only, not a diagnosis — please confirm with a doctor."}
 
 
@@ -97,6 +98,19 @@ def parse_route(body: TextIn, request: Request):
         return JSONResponse(TEXT_TOO_LARGE_ERROR, status_code=413)
     return {**parse_report_details(body.text), "ml_lines": classify_lines(body.text),
             "note": "Please confirm the values — OCR or pasted text can contain errors."}
+
+
+class ExplainIn(BaseModel):
+    question: str = ""
+
+
+@app.post("/api/explain")
+def explain_route(body: ExplainIn, request: Request):
+    if (err := _rate(request, "api")):
+        return err
+    if len(body.question or "") > 500:
+        return JSONResponse(TEXT_TOO_LARGE_ERROR, status_code=413)
+    return answer_question(body.question)
 
 
 @app.post("/api/prescription")

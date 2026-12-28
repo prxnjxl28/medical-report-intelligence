@@ -17,6 +17,7 @@ from engine import analyze, parse_report_text, parse_report_details
 from extract import extract_upload
 from ml_model import classify_lines
 from prescription import explain_prescription, explain_prescription_upload
+from rag import answer_question
 from security import (AGE_ERROR, CONSENT_ERROR, GENERIC_ERROR, MAX_TEXT_CHARS,
                       MAX_UPLOAD_BYTES, TEXT_TOO_LARGE_ERROR, TOO_LARGE_ERROR,
                       RateLimiter, has_consent, rate_limit_error, valid_age)
@@ -144,6 +145,11 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/api/parse":
                 self._json({**parse_report_details(body.get("text", "")), "ml_lines": classify_lines(body.get("text","")),
                             "note": "Please confirm the values — OCR or pasted text can contain errors."})
+            elif self.path == "/api/explain":
+                q = body.get("question", "")
+                if len(q or "") > 500:
+                    return self._json(TEXT_TOO_LARGE_ERROR, 413)
+                self._json(answer_question(q))
             elif self.path == "/api/prescription":
                 self._json({**explain_prescription(body.get("text", "")), "ml_lines": classify_lines(body.get("text",""))})
             else:
