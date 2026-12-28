@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from kb import PARAMS
 from engine import analyze, parse_report_text, parse_report_details
 from extract import extract_upload
+from ml_model import classify_lines
 from prescription import explain_prescription, explain_prescription_upload
 from security import (AGE_ERROR, CONSENT_ERROR, GENERIC_ERROR, MAX_TEXT_CHARS,
                       MAX_UPLOAD_BYTES, TEXT_TOO_LARGE_ERROR, TOO_LARGE_ERROR,
@@ -141,10 +142,10 @@ class H(BaseHTTPRequestHandler):
                                    age=body.get("age"), sex=body.get("sex"),
                                    pregnant=bool(body.get("pregnant"))))
             elif self.path == "/api/parse":
-                self._json({**parse_report_details(body.get("text", "")),
+                self._json({**parse_report_details(body.get("text", "")), "ml_lines": classify_lines(body.get("text","")),
                             "note": "Please confirm the values — OCR or pasted text can contain errors."})
             elif self.path == "/api/prescription":
-                self._json(explain_prescription(body.get("text", "")))
+                self._json({**explain_prescription(body.get("text", "")), "ml_lines": classify_lines(body.get("text",""))})
             else:
                 self._json({"error": "not found"}, 404)
         except Exception:
