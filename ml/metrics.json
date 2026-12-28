@@ -1,21 +1,216 @@
 {
-  "dataset_rows": 8835,
-  "train": 7068,
-  "test": 1767,
-  "accuracy": 0.9989,
-  "per_label": {
-    "lab_result": {
-      "precision": 1.0,
-      "recall": 0.9967
+  "dataset": "lab-report-corpus v1.0.0 (CC BY 4.0, 4000 reports, report-level split) + RxHandBD v3 (CC BY 4.0, doi:10.17632/dsb5r6vskg.3, grouped-by-word validation, official test) + KB-synthetic Indian lab/medicine + hard negatives + OCR augmentation (train only)",
+  "dataset_rows": 159277,
+  "train": 134455,
+  "validation": 11773,
+  "test": 13049,
+  "split_counts": {
+    "test/lab_result": 10404,
+    "test/medicine": 449,
+    "test/other": 2196,
+    "train/lab_result": 60000,
+    "train/medicine": 9432,
+    "train/other": 65023,
+    "validation/lab_result": 9511,
+    "validation/medicine": 174,
+    "validation/other": 2088
+  },
+  "source_counts": {
+    "lab-report-corpus": 149222,
+    "kb-synthetic": 5898,
+    "rxhandbd": 4157
+  },
+  "train_only_additions_final": {
+    "synthetic": 12428,
+    "augmented": 36473,
+    "vocab": 70732
+  },
+  "model": "ensemble ComplementNB + MultinomialNB + averaged perceptron, word1-2gram + char3-5gram + structural shape features, temperature-calibrated, abstention threshold for needs_review",
+  "anti_overfit": "temperatures/ensemble weights/calibration/abstention selected on validation only; test evaluated once after retraining on train+validation; report-level lab split; grouped-by-word RxHandBD validation; synthetic and augmented rows train-only; duplicate weight cap; min_df=3 pruning; class-balanced averaged perceptron",
+  "selected": {
+    "nb_alphas": [
+      2.0,
+      0.5
+    ],
+    "sub_temperatures": [
+      8,
+      16,
+      1
+    ],
+    "ensemble_weights": [
+      0.1,
+      0.4,
+      0.5
+    ],
+    "final_temperature": 0.85,
+    "abstain_threshold": 0.99,
+    "validation_coverage_at_threshold": 0.9838
+  },
+  "validation_metrics_train_only": {
+    "rows": 11773,
+    "accuracy": 0.9992,
+    "macro_f1": 0.9963,
+    "per_label": {
+      "lab_result": {
+        "precision": 0.9993,
+        "recall": 0.9998,
+        "f1": 0.9995,
+        "support": 9511
+      },
+      "medicine": {
+        "precision": 0.9942,
+        "recall": 0.9885,
+        "f1": 0.9914,
+        "support": 174
+      },
+      "other": {
+        "precision": 0.999,
+        "recall": 0.9971,
+        "f1": 0.9981,
+        "support": 2088
+      }
     },
-    "medicine": {
-      "precision": 0.998,
-      "recall": 1.0
-    },
-    "other": {
-      "precision": 1.0,
-      "recall": 1.0
+    "confusion": {
+      "lab_result": {
+        "lab_result": 9509,
+        "other": 2
+      },
+      "medicine": {
+        "medicine": 172,
+        "lab_result": 2
+      },
+      "other": {
+        "other": 2082,
+        "lab_result": 5,
+        "medicine": 1
+      }
     }
   },
-  "note": "Synthetic KB-generated data; extraction routing only, not diagnosis. Real-world accuracy needs consented real reports."
+  "test_metrics": {
+    "rows": 13049,
+    "accuracy": 0.9987,
+    "macro_f1": 0.9952,
+    "per_label": {
+      "lab_result": {
+        "precision": 0.9993,
+        "recall": 0.9999,
+        "f1": 0.9996,
+        "support": 10404
+      },
+      "medicine": {
+        "precision": 0.9955,
+        "recall": 0.9844,
+        "f1": 0.9899,
+        "support": 449
+      },
+      "other": {
+        "precision": 0.9964,
+        "recall": 0.9959,
+        "f1": 0.9961,
+        "support": 2196
+      }
+    },
+    "confusion": {
+      "lab_result": {
+        "lab_result": 10403,
+        "other": 1
+      },
+      "medicine": {
+        "medicine": 442,
+        "other": 7
+      },
+      "other": {
+        "other": 2187,
+        "medicine": 2,
+        "lab_result": 7
+      }
+    }
+  },
+  "test_accepted_precision": {
+    "coverage": 0.9682,
+    "accuracy_on_accepted": 0.9997
+  },
+  "stress_ocr_corrupted_test": {
+    "rows": 13049,
+    "accuracy": 0.9969,
+    "macro_f1": 0.9863,
+    "per_label": {
+      "lab_result": {
+        "precision": 0.9991,
+        "recall": 0.9995,
+        "f1": 0.9993,
+        "support": 10404
+      },
+      "medicine": {
+        "precision": 0.9545,
+        "recall": 0.9822,
+        "f1": 0.9682,
+        "support": 449
+      },
+      "other": {
+        "precision": 0.9954,
+        "recall": 0.9877,
+        "f1": 0.9915,
+        "support": 2196
+      }
+    },
+    "confusion": {
+      "lab_result": {
+        "lab_result": 10399,
+        "medicine": 3,
+        "other": 2
+      },
+      "medicine": {
+        "medicine": 441,
+        "other": 8
+      },
+      "other": {
+        "other": 2169,
+        "medicine": 18,
+        "lab_result": 9
+      }
+    }
+  },
+  "stress_unit_range_stripped_test": {
+    "rows": 13049,
+    "accuracy": 0.9974,
+    "macro_f1": 0.9917,
+    "per_label": {
+      "lab_result": {
+        "precision": 0.9998,
+        "recall": 0.9981,
+        "f1": 0.9989,
+        "support": 10404
+      },
+      "medicine": {
+        "precision": 0.9865,
+        "recall": 0.98,
+        "f1": 0.9832,
+        "support": 449
+      },
+      "other": {
+        "precision": 0.9883,
+        "recall": 0.9977,
+        "f1": 0.993,
+        "support": 2196
+      }
+    },
+    "confusion": {
+      "lab_result": {
+        "lab_result": 10384,
+        "other": 17,
+        "medicine": 3
+      },
+      "medicine": {
+        "medicine": 440,
+        "other": 9
+      },
+      "other": {
+        "other": 2191,
+        "medicine": 3,
+        "lab_result": 2
+      }
+    }
+  },
+  "note": "Line classification only (lab_result/medicine/other routing), NOT value-extraction, OCR, or diagnostic accuracy. Lab corpus is synthetic; RxHandBD words are real prescription handwriting labels (text only, no image model). Production launch still needs validation on consented real Indian reports/prescriptions and monitoring of needs_review rate."
 }
