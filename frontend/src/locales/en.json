@@ -71,9 +71,17 @@
     "timing": "General timing",
     "title": "Explain a prescription",
     "upload": "Read the prescription",
-    "uploadHelp": "Photo or PDF, up to 10 MB. A photo is read on your device first and the text is shown for checking — handwriting can be misread — then tap Explain. If on-device reading fails, the file is uploaded once, read, then deleted; it is never stored or logged.",
+    "uploadHelp": "Photo or PDF, up to 10 MB. A photo is read on your device first — handwriting mode reads it several ways and keeps the clearest — and the text is shown for checking, then tap Explain. If on-device reading fails, the file is uploaded once, read, then deleted; it is never stored or logged.",
     "uploadTitle": "Upload a photo or PDF",
-    "ocrDone": "Text read from the photo. Please check the medicine names against the paper before explaining."
+    "ocrDone": "Text read from the photo. Please check the medicine names against the paper before explaining.",
+    "handwriting": "This prescription is handwritten",
+    "checkNames": "Check medicine names",
+    "lowConfidence": "These words were read with low confidence — please check them against the paper: {{words}}",
+    "suggestionsHelp": "Handwriting can be misread. If a name below matches your paper prescription, tap Use; otherwise keep the original and ask your doctor or pharmacist.",
+    "readAs": "Read as “{{read}}” — did you mean {{suggestion}}?",
+    "ambiguous": "It could also be: {{alternatives}}. Please check the paper carefully.",
+    "useName": "Use {{suggestion}}",
+    "keepName": "Keep original"
   },
   "profile": {
     "age": "Age (years)",
