@@ -335,6 +335,151 @@ def explain_prescription(text: str) -> dict:
                      "The dose is deliberately not stated here.")}
 
 
+# --- Handwriting OCR recovery -------------------------------------------
+# Handwritten prescriptions OCR badly: "Paracetamol" comes back as
+# "Paracetarnol", "Pantocid" as "Pantocld". Exact matching then finds
+# nothing and the feature is useless. So near-miss tokens are matched
+# fuzzily against every known medicine name/alias (515 medicines) and
+# returned as SUGGESTIONS ONLY — never auto-applied, never explained
+# until the user confirms the name against the paper prescription.
+# A wrong medicine explained confidently is worse than no answer, so
+# ambiguous near-misses (two different medicines almost equally close)
+# are flagged and both options shown for the user to pick.
+import difflib
+
+_RX_STOPWORDS = {
+    "tablet", "tablets", "capsule", "capsules", "syrup", "drops", "cream",
+    "ointment", "injection", "morning", "night", "evening", "afternoon",
+    "after", "before", "food", "daily", "twice", "thrice", "doctor",
+    "patient", "name", "date", "days", "weeks", "week", "month", "take",
+    "with", "water", "empty", "stomach", "advice", "review", "follow",
+    "apply", "times", "time", "only", "when", "needed", "continue",
+    "stop", "start", "dose", "dosage", "strength", "total", "quantity",
+    "signature", "hospital", "clinic", "address", "phone", "years",
+    "male", "female", "diagnosis", "complaint", "history", "allergy",
+}
+
+
+def _ocr_normalise(word: str) -> str:
+    """Fold common handwriting-OCR confusions for comparison only."""
+    w = re.sub(r"[^a-z]", "", (word or "").lower())
+    # rn->m and vv->w are classic handwriting confusions. cl->d is NOT
+    # folded: it would corrupt real names containing "cl" (paracetamol).
+    w = w.replace("rn", "m").replace("vv", "w")
+    return w
+
+
+# (normalised alias, display alias, medicine index) — single-word aliases
+# for token matching, plus joined multi-word aliases for bigram matching.
+_FUZZY_SINGLE = []
+_FUZZY_MULTI = []
+_EXACT_TOKENS = set()
+for _i, _m in enumerate(MEDS):
+    for _a in _m[1] + [_m[0]]:
+        _parts = [p for p in re.split(r"[^a-z]+", _a.lower()) if p]
+        if len(_parts) == 1 and len(_parts[0]) >= 4:
+            _FUZZY_SINGLE.append((_ocr_normalise(_parts[0]), _a, _i))
+            _EXACT_TOKENS.add(_parts[0])
+        elif len(_parts) > 1:
+            _FUZZY_MULTI.append((_ocr_normalise("".join(_parts)), _a, _i))
+_FUZZY_SINGLE = sorted(set(_FUZZY_SINGLE))
+_FUZZY_MULTI = sorted(set(_FUZZY_MULTI))
+
+
+def _similarity(a: str, b: str) -> float:
+    if not a or not b:
+        return 0.0
+    # Length gate first: difflib on 1,500+ aliases per token is fine,
+    # but skipping hopeless lengths keeps it fast on long OCR text.
+    if abs(len(a) - len(b)) > max(2, len(b) // 3):
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def _threshold(length: int) -> float:
+    if length <= 5:
+        return 0.80
+    if length <= 8:
+        return 0.78
+    return 0.74
+
+
+def _best_matches(norm: str, candidates):
+    """Best fuzzy score per medicine, sorted desc."""
+    best = {}
+    for alias_norm, alias, idx in candidates:
+        score = _similarity(norm, alias_norm)
+        if score >= _threshold(len(norm)) and score > best.get(idx, (0,))[0]:
+            best[idx] = (score, alias)
+    return sorted(((s, a, i) for i, (s, a) in best.items()), reverse=True)
+
+
+def suggest_medicines(text: str) -> dict:
+    """Near-miss medicine-name suggestions for handwriting-OCR text.
+
+    Returns suggestions the user must confirm one by one; nothing here
+    is explained or applied automatically. Exact matches are skipped
+    (explain_prescription already handles those)."""
+    suggestions, seen = [], set()
+    for ln_no, ln in enumerate((text or "").splitlines()):
+        tokens = re.findall(r"[A-Za-z][A-Za-z\-']*", ln)
+        units = [(t,) for t in tokens]
+        units += [(tokens[i], tokens[i + 1]) for i in range(len(tokens) - 1)]
+        for unit in units:
+            read_as = " ".join(unit)
+            joined = "".join(unit).lower()
+            if len(joined) < 4 or joined in _EXACT_TOKENS:
+                continue
+            if len(unit) == 1 and joined in _RX_STOPWORDS:
+                continue
+            if any(u.lower() in _RX_STOPWORDS for u in unit):
+                continue
+            norm = _ocr_normalise(joined)
+            ranked = _best_matches(
+                norm, _FUZZY_SINGLE if len(unit) == 1 else _FUZZY_MULTI)
+            if not ranked:
+                continue
+            score, alias, idx = ranked[0]
+            # Exact only after OCR-normalisation (Paracetarnol ->
+            # paracetamol) is the strongest possible suggestion; raw
+            # exact matches were already skipped above.
+            key = (read_as.lower(), idx)
+            if key in seen:
+                continue
+            seen.add(key)
+            ambiguous = len(ranked) > 1 and ranked[1][0] >= score - 0.03 \
+                and ranked[1][2] != idx
+            # Text to insert when the user confirms: the generic name,
+            # unless the explainer only knows it by an alias (4 of 515).
+            generic = MEDS[idx][0]
+            use_text = generic if any(
+                pat.search(generic) for a, i, pat in _PATTERNS if i == idx
+            ) else alias
+            suggestions.append({
+                "read_as": read_as,
+                "line": ln_no,
+                "suggestion": generic,
+                "use_text": use_text,
+                "matched_alias": alias,
+                "confidence": round(score, 3),
+                "ambiguous": bool(ambiguous),
+                "alternatives": [MEDS[i][0] for s, a, i in ranked[1:3]]
+                if ambiguous else [],
+                "needs_confirmation": True,
+            })
+    # A bigram suggestion covering a token beats a single-token guess
+    # on the same line (e.g. "amoxicillin clavulanate" over "amoxicillin").
+    suggestions.sort(key=lambda s: -s["confidence"])
+    return {
+        "suggestions": suggestions[:20],
+        "count": len(suggestions[:20]),
+        "note": ("Handwriting can be misread. These are possible medicine "
+                 "names only — confirm each one against the paper "
+                 "prescription before explaining. If none matches, ask "
+                 "your doctor or pharmacist; do not guess a medicine."),
+    }
+
+
 def explain_prescription_upload(data: bytes, filename: str = "") -> dict:
     """Prescription photo/PDF -> OCR/text extraction -> explain.
 

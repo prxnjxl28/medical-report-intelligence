@@ -16,7 +16,7 @@ from kb import PARAMS
 from engine import analyze, parse_report_text, parse_report_details
 from extract import extract_upload
 from ml_model import classify_lines
-from prescription import explain_prescription, explain_prescription_upload
+from prescription import explain_prescription, explain_prescription_upload, suggest_medicines
 from rag import answer_question
 from security import (AGE_ERROR, CONSENT_ERROR, GENERIC_ERROR, MAX_TEXT_CHARS,
                       MAX_UPLOAD_BYTES, TEXT_TOO_LARGE_ERROR, TOO_LARGE_ERROR,
@@ -152,6 +152,8 @@ class H(BaseHTTPRequestHandler):
                 self._json(answer_question(q))
             elif self.path == "/api/prescription":
                 self._json({**explain_prescription(body.get("text", "")), "ml_lines": classify_lines(body.get("text",""))})
+            elif self.path == "/api/prescription/suggest":
+                self._json(suggest_medicines(body.get("text", "")))
             else:
                 self._json({"error": "not found"}, 404)
         except Exception:
