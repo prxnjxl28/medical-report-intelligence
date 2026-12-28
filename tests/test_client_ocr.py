@@ -25,7 +25,10 @@ def test_tesseract_dependency_and_lazy_load():
 def test_photo_ocr_runs_before_server_upload():
     # Both report and prescription flows try on-device OCR first and
     # keep the consent-gated server upload only as a fallback.
+    # Prescriptions use multi-pass handwriting OCR by default, with
+    # single-pass printed OCR when handwriting mode is off.
     assert APP.count("recognizePhoto(f") == 2
+    assert "recognizeHandwriting(f" in APP
     assert APP.index("recognizePhoto(f") < APP.index("api.upload(f")
     assert "api.prescriptionUpload(f" in APP
 
