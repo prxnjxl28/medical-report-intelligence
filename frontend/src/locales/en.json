@@ -15,7 +15,7 @@
     "remove": "Remove {{name}}",
     "title": "Add your report",
     "upload": "Upload and read values",
-    "uploadHelp": "PDF or photo, up to 10 MB. Values are read first and shown to you. Nothing is analysed until you confirm them. The file is deleted after reading and is never stored or logged.",
+    "uploadHelp": "PDF or photo, up to 10 MB. A photo is read on your device first — only the text read from it is sent to find the values. Values are shown to you and nothing is analysed until you confirm them. If on-device reading fails, the file is uploaded once, read, then deleted; it is never stored or logged.",
     "uploadTitle": "Upload a PDF or photo",
     "value": "Value",
     "valuesFound": "{{count}} values found."
@@ -71,8 +71,9 @@
     "timing": "General timing",
     "title": "Explain a prescription",
     "upload": "Read the prescription",
-    "uploadHelp": "Photo or PDF, up to 10 MB. The text read from the image is shown first. Check the medicine names against the paper — handwriting can be misread — then tap Explain. The file is deleted after reading and is never stored or logged.",
-    "uploadTitle": "Upload a photo or PDF"
+    "uploadHelp": "Photo or PDF, up to 10 MB. A photo is read on your device first and the text is shown for checking — handwriting can be misread — then tap Explain. If on-device reading fails, the file is uploaded once, read, then deleted; it is never stored or logged.",
+    "uploadTitle": "Upload a photo or PDF",
+    "ocrDone": "Text read from the photo. Please check the medicine names against the paper before explaining."
   },
   "profile": {
     "age": "Age (years)",
@@ -132,7 +133,7 @@
     "stepOf": "Step {{step}} of 4"
   },
   "privacy": {
-    "consent": "I agree to upload this file. It will be read once, then deleted. It is not stored or logged.",
+    "consent": "I agree to this file being read. A photo is read on my device where possible; otherwise it is uploaded once, then deleted. It is not stored or logged.",
     "consentNeeded": "Please tick the consent box before uploading.",
     "deleteSaved": "Delete saved data",
     "deleted": "Saved data deleted from this device.",
@@ -140,6 +141,8 @@
     "fileType": "Please choose a PDF, PNG, JPG, WebP, GIF, BMP, TIFF or HEIC file (up to 10 MB).",
     "ocrFailed": "The text could not be read from that file. Try a clear, straight, well-lit photo, upload a text-based PDF, paste the text, or enter values yourself.",
     "rateLimited": "Too many requests. Please wait a little and try again.",
-    "savedNote": "Saved only on this device, for trend comparison."
+    "savedNote": "Saved only on this device, for trend comparison.",
+    "ocrOnDevice": "The photo was read on your device.",
+    "ocrReading": "Reading photo on your device… {{pct}}%"
   }
 }
