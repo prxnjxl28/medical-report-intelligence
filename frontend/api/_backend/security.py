@@ -35,6 +35,21 @@ TEXT_TOO_LARGE_ERROR = {
     "ok": False, "code": "text_too_large",
     "error": "That text is too long — please paste only the report or prescription text.",
 }
+AGE_ERROR = {
+    "ok": False, "code": "invalid_age",
+    "error": "Please enter an age between 0 and 120 years, or leave it blank.",
+}
+
+
+def valid_age(age) -> bool:
+    """Age is optional; when given it must be a number from 0 to 120."""
+    if age is None:
+        return True
+    if isinstance(age, bool) or not isinstance(age, (int, float)):
+        return False
+    return age == age and 0 <= age <= 120  # NaN fails the equality check
+
+
 GENERIC_ERROR = {
     "ok": False, "code": "processing_failed",
     "error": "Sorry, that could not be processed. Please try again, or paste the text instead.",

@@ -21,9 +21,9 @@ from kb import PARAMS
 from engine import analyze, parse_report_text, parse_report_details
 from extract import extract_upload
 from prescription import explain_prescription, explain_prescription_upload
-from security import (CONSENT_ERROR, GENERIC_ERROR, MAX_TEXT_CHARS,
+from security import (AGE_ERROR, CONSENT_ERROR, GENERIC_ERROR, MAX_TEXT_CHARS,
                       MAX_UPLOAD_BYTES, TEXT_TOO_LARGE_ERROR, TOO_LARGE_ERROR,
-                      RateLimiter, has_consent, rate_limit_error)
+                      RateLimiter, has_consent, rate_limit_error, valid_age)
 
 # Privacy: report/prescription text and file contents are never logged.
 # Do not add request-body logging middleware. Run uvicorn with
@@ -82,6 +82,8 @@ async def unhandled(request: Request, exc: Exception):
 def analyze_route(body: AnalyzeIn, request: Request):
     if (err := _rate(request, "api")):
         return err
+    if not valid_age(body.age):
+        return JSONResponse(AGE_ERROR, status_code=400)
     return analyze(body.values, age=body.age, sex=body.sex,
                    pregnant=bool(body.pregnant))
 
