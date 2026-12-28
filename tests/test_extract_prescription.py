@@ -190,6 +190,105 @@ def test_prescription_unknown_is_honest():
     assert d["count"] == 0 and "confirm" in d["note"]
 
 
+def test_missing_values_and_printed_ranges_same_line():
+    # Real Indian lab layout (pdftotext): plural absolute counts,
+    # Glucose (F) heading + Fasting row, urine reaction/specific
+    # gravity, microscopy intervals, printed ranges on every line.
+    from engine import parse_report_details, analyze
+    d = parse_report_details("\n".join([
+        "Absolute Neutrophils Count 3.53 2.0-7.0 109/L",
+        "Absolute Eosinophils Count 0.17 0.02-0.5 109/L",
+        "Absolute Basophil Count 0 L 0.02-0.10 109/L",
+        "Glucose (F)",
+        "Fasting 78.8 60 - 100 mg/dl",
+        "Creatinine* 0.68 0.67 - 1.30 mg/dL",
+        "SGPT 22.7 <50 U/L",
+        "Cholesterol-Total* 158 Desirable: <= 200 mg/dL",
+        "Vitamin D 30.6 Deficiency <20 ng/ml",
+        "Insufficiency 20-30 ng/mL",
+        "Sufficiency 30-100 ng/mL",
+        "Reaction (pH)* 6.0 4.5 - 8",
+        "Specific Gravity* 1.020 1.010 - 1.030",
+        "Pus Cells (WBCs)* 2-3 0-5 /hpf",
+        "Epithelial Cells* 1-2 0-4 /hpf",
+        "Platelet Count (PLT) 169 150 - 410 109/L",
+        "Total WBC Count 5700 4000 to 10000 109/L"]))
+    v, r = d["values"], d["ranges"]
+    assert v["anc"] == 3530 and r["anc"] == {"ref_low": 2000, "ref_high": 7000}, d
+    assert v["aec"] == 170 and r["aec"] == {"ref_low": 20, "ref_high": 500}, d
+    assert v["abs_basophil"] == 0 and r["abs_basophil"] == {"ref_low": 20, "ref_high": 100}, d
+    assert v["fbs"] == 78.8 and r["fbs"] == {"ref_low": 60, "ref_high": 100}, d
+    assert v["urine_ph"] == 6.0 and r["urine_ph"] == {"ref_low": 4.5, "ref_high": 8}, d
+    assert v["urine_sg"] == 1.02 and r["urine_sg"] == {"ref_low": 1.01, "ref_high": 1.03}, d
+    # Microscopy interval -> midpoint, source line keeps "2-3".
+    assert v["urine_pus"] == 2.5 and r["urine_pus"] == {"ref_low": 0, "ref_high": 5}, d
+    assert v["urine_epithelial"] == 1.5 and r["urine_epithelial"] == {"ref_low": 0, "ref_high": 4}, d
+    assert "2-3" in d["sources"]["urine_pus"]
+    # Printed range converted with the value; plain WBC count not scaled.
+    assert v["platelets"] == 1.69 and r["platelets"] == {"ref_low": 1.5, "ref_high": 4.1}, d
+    assert v["wbc"] == 5700 and r["wbc"] == {"ref_low": 4000, "ref_high": 10000}, d
+    # One-sided and labelled bands: deficiency band is never the range.
+    assert r["alt"] == {"ref_low": None, "ref_high": 50}, d
+    assert r["chol"] == {"ref_low": None, "ref_high": 200}, d
+    assert r["vitd"] == {"ref_low": 30, "ref_high": 100}, d
+    # Printed range priority end to end: creatinine 0.68 is inside
+    # the printed 0.67-1.30 (normal), not borderline vs KB 0.7-1.3.
+    payload = {pid: ({"value": val, **r[pid]} if pid in r else val)
+               for pid, val in v.items()}
+    cards = {c["id"]: c for c in analyze(payload, age=21, sex="male")["cards"]}
+    assert cards["creatinine"]["status"] == "normal", cards["creatinine"]
+    assert cards["creatinine"]["range_profile"] == "printed"
+    assert cards["alt"]["status"] == "normal" and cards["alt"]["ref_high"] == 50
+    assert cards["fbs"]["status"] == "normal"
+    # Outside printed but inside typical range: low, but borderline.
+    assert cards["abs_basophil"]["status"] == "low"
+    assert cards["abs_basophil"]["severity"] == "borderline"
+
+
+def test_missing_values_and_printed_ranges_column_layout():
+    # Pure-Python PDF extraction (live server): name / value / range /
+    # unit on separate lines, split one-sided limits and bands.
+    from engine import parse_report_details
+    d = parse_report_details("\n".join([
+        "Absolute Neutrophils Count", "3.53", "2.0-7.0", "10", "9", "/L",
+        "Absolute Basophil Count", "0", "L", "0.02-0.10", "10", "9", "/L",
+        "Glucose (F)", "Fasting", "78.8", "60 - 100", "mg/dl",
+        "Creatinine*", "0.68", "0.67 - 1.30", "mg/dL",
+        "SGPT", "22.7", "<", "50", "U/L",
+        "Cholesterol-Total*", "158", "Desirable: <", "= 200",
+        "Borderline High: 201-239", "High: > 239", "mg/dL",
+        "Vitamin D", "30.6", "Deficiency <", "20 ng/ml",
+        "Insufficiency 20-30 ng/mL", "Sufficiency 30-100 ng/mL",
+        "Toxicity > 100 ng/mL", "ng/ml",
+        "Reaction (pH)*", "6.0", "4.5 - 8",
+        "Specific Gravity*", "1.020", "1.010 - 1.030",
+        "Pus Cells (WBCs)*", "2-3", "0 - 5", "/hpf",
+        "Epithelial Cells*", "1-2", "0 - 4", "/hpf"]))
+    v, r = d["values"], d["ranges"]
+    assert v["anc"] == 3530 and r["anc"]["ref_high"] == 7000, d
+    assert v["abs_basophil"] == 0 and r["abs_basophil"]["ref_low"] == 20, d
+    assert v["fbs"] == 78.8 and r["fbs"] == {"ref_low": 60, "ref_high": 100}, d
+    assert v["creatinine"] == 0.68 and r["creatinine"]["ref_low"] == 0.67, d
+    assert v["alt"] == 22.7 and r["alt"] == {"ref_low": None, "ref_high": 50}, d
+    assert v["chol"] == 158 and r["chol"] == {"ref_low": None, "ref_high": 200}, d
+    assert v["vitd"] == 30.6 and r["vitd"] == {"ref_low": 30, "ref_high": 100}, d
+    assert v["urine_ph"] == 6.0 and v["urine_sg"] == 1.02, d
+    assert v["urine_pus"] == 2.5 and v["urine_epithelial"] == 1.5, d
+
+
+def test_printed_range_bracket_and_unit_conversion():
+    from engine import parse_report_details
+    d = parse_report_details(
+        "Haemoglobin (13.0 - 17.0) 12.5 g/dL\n"
+        "Fasting Blood Sugar 5.5 3.9 - 5.5 mmol/L\n"
+        "TSH 2.4 uIU/mL (0.35 - 5.5)")
+    assert d["values"]["hb"] == 12.5
+    assert d["ranges"]["hb"] == {"ref_low": 13.0, "ref_high": 17.0}, d
+    # Range converted with the same factor as the value.
+    assert abs(d["values"]["fbs"] - 99.088) < 0.01, d
+    assert abs(d["ranges"]["fbs"]["ref_low"] - 70.2624) < 0.01, d
+    assert d["ranges"]["tsh"] == {"ref_low": 0.35, "ref_high": 5.5}, d
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):
