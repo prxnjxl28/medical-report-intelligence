@@ -53,6 +53,7 @@ export default function App() {
   const [params, setParams] = useState([])
   const [values, setValues] = useState({})
   const [sources, setSources] = useState({})
+  const [ranges, setRanges] = useState({}) // printed reference ranges from the report
   const [text, setText] = useState('')
   const [msg, setMsg] = useState('')
   const [age, setAge] = useState('')
@@ -87,13 +88,14 @@ export default function App() {
   const nameOf = (id) => (params.find((p) => p.id === id) || {}).name || id
   const unitOf = (id) => (params.find((p) => p.id === id) || {}).unit || ''
   // Never mix one report's values or profile into the next one.
-  const resetReport = () => { setValues({}); setSources({}); setText(''); setMsg(''); setResult(null); setAge(''); setSex(''); setPregnant(false); setFocusId(null) }
-  const merge = (v, s) => { setValues((p) => ({ ...p, ...(v || {}) })); setSources((p) => ({ ...p, ...(s || {}) })) }
+  const resetReport = () => { setValues({}); setSources({}); setRanges({}); setText(''); setMsg(''); setResult(null); setAge(''); setSex(''); setPregnant(false); setFocusId(null) }
+  const merge = (v, s, r) => { setValues((p) => ({ ...p, ...(v || {}) })); setSources((p) => ({ ...p, ...(s || {}) })); setRanges((p) => ({ ...p, ...(r || {}) })) }
+  const removeValue = (k) => { setValues((p) => { const n = { ...p }; delete n[k]; return n }); setSources((p) => { const n = { ...p }; delete n[k]; return n }); setRanges((p) => { const n = { ...p }; delete n[k]; return n }) }
 
   async function parseText(txt = text) {
     setBusy('parse')
     try {
-      const d = await api.parse(txt); merge(d.values, d.sources)
+      const d = await api.parse(txt); merge(d.values, d.sources, d.ranges)
       setMsg(`${t('add.valuesFound', { count: Object.keys(d.values || {}).length })} ${t('add.confirmNote')}`)
     } catch { setMsg(t('add.apiError')) } finally { setBusy('') }
   }
@@ -109,7 +111,7 @@ export default function App() {
       if (d.code === 'rate_limited') return setMsg(t('privacy.rateLimited'))
       if (d.error) return setMsg(d.error)
       if (d.text) setText(d.text)
-      merge(d.values, d.sources)
+      merge(d.values, d.sources, d.ranges)
       const n = Object.keys(d.values || {}).length
       setMsg(n
         ? `${t('add.valuesFound', { count: n })} ${d.warning || ''} ${t('add.confirmNote')}`
@@ -121,14 +123,17 @@ export default function App() {
   }
   function addManual() {
     const v = parseFloat(manualVal)
-    if (paramId && !isNaN(v)) { merge({ [paramId]: v }, { [paramId]: '' }); setManualVal('') }
+    if (paramId && !isNaN(v)) { merge({ [paramId]: v }, { [paramId]: '' }); setRanges((p) => { const n = { ...p }; delete n[paramId]; return n }); setManualVal('') }
   }
   // Analysis runs ONLY from the confirm step, after the user checks values.
   async function analyse() {
     if (ageInvalid) return setMsg(t('profile.ageError'))
     setBusy('analyze')
     try {
-      const r = await api.analyze(values, ageNum, sex || null, pregnant)
+      // Printed reference ranges take priority over typical ranges.
+      const payload = Object.fromEntries(Object.entries(values).map(([k, v]) =>
+        [k, ranges[k] ? { value: v, ref_low: ranges[k].ref_low ?? null, ref_high: ranges[k].ref_high ?? null } : v]))
+      const r = await api.analyze(payload, ageNum, sex || null, pregnant)
       setResult(r); setSelectedId(r.cards[0]?.id || null); setFocusId(null); setMsg(''); setStep(4)
     } catch { setMsg(t('add.apiError')) } finally { setBusy('') }
   }
@@ -355,7 +360,7 @@ export default function App() {
             {Object.entries(values).length
               ? Object.entries(values).map(([k, v]) => (
                 <button key={k} className="badge picked" aria-label={t('add.remove', { name: nameOf(k) })}
-                  onClick={() => setValues((p) => { const n = { ...p }; delete n[k]; return n })}>
+                  onClick={() => removeValue(k)}>
                   {nameOf(k)}: {v} {unitOf(k)} ×</button>))
               : <small>{t('add.noValues')}</small>}
           </div>
@@ -397,11 +402,12 @@ export default function App() {
           {Object.entries(values).map(([k, v]) => (
             <div className="confirm-row" key={k}>
               <div><b>{nameOf(k)}</b><br />
-                <small>{sources[k] ? `${t('confirm.source')}: “${sources[k]}”` : t('confirm.manualSource')}</small></div>
+                <small>{sources[k] ? `${t('confirm.source')}: “${sources[k]}”` : t('confirm.manualSource')}</small>
+                {ranges[k] && <><br /><small>{t('confirm.printedRange', { low: ranges[k].ref_low ?? '—', high: ranges[k].ref_high ?? '—', unit: unitOf(k) })}</small></>}</div>
               <label><input type="number" step="any" value={v} aria-label={nameOf(k)}
                 onChange={(e) => setValues((p) => ({ ...p, [k]: parseFloat(e.target.value) }))} /> {unitOf(k)}</label>
               <button className="ghost" aria-label={t('add.remove', { name: nameOf(k) })}
-                onClick={() => setValues((p) => { const n = { ...p }; delete n[k]; return n })}>×</button>
+                onClick={() => removeValue(k)}>×</button>
             </div>))}
         </section>
         <button className="primary" disabled={busy === 'analyze' || !Object.keys(values).length || !Object.values(values).every(Number.isFinite)} onClick={analyse}>
@@ -471,7 +477,7 @@ export default function App() {
             {t('results.save')}</button>
           {savedExists && (
             <button className="ghost" onClick={deleteSaved}>{t('privacy.deleteSaved')}</button>)}
-          <button className="ghost" onClick={() => { setResult(null); setValues({}); setSources({}); setText(''); setStep(1) }}>
+          <button className="ghost" onClick={() => { setResult(null); setValues({}); setSources({}); setRanges({}); setText(''); setStep(1) }}>
             {t('results.startAgain')}</button>
         </div>
         {msg && <p role="status"><small>{msg}</small></p>}
