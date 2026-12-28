@@ -163,7 +163,7 @@ async def upload_route(request: Request):
         result = extract_upload(data, filename)
     finally:
         del data  # in-memory only; nothing was written to disk to keep
-    details = parse_report_details(result["text"]) if result.get("text") else {"values": {}, "sources": {}}
+    details = parse_report_details(result["text"]) if result.get("text") else {"values": {}, "sources": {}, "ranges": {}}
     result.update(details)
     code = 200 if result["ok"] or result.get("warning") else 400
     return JSONResponse(result, status_code=code)

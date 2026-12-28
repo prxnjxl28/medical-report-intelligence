@@ -35,7 +35,7 @@ P = [
  "An older marker of inflammation in the body.",
  ["—"],["Infection, inflammation, anemia, TB/autoimmune conditions"],
  ["ESR alone does not make a diagnosis — a doctor will look at it with your symptoms"]),
-("fbs","Fasting Blood Sugar","Sugar","mg/dL",70,100,54,300,["fasting blood sugar","fbs","fasting glucose","glucose fasting","blood sugar fasting"],
+("fbs","Fasting Blood Sugar","Sugar","mg/dL",70,100,54,300,["fasting blood sugar","fbs","fasting glucose","glucose fasting","blood sugar fasting","glucose (f)","glucose (fasting)","fasting blood glucose","blood glucose fasting"],
  "Blood sugar after 8-10 hours of fasting.",
  ["Fasting too long, too much diabetes medicine, insulin issues"],
  ["Pre-diabetes/diabetes","Stress, steroids, too much sugar"],

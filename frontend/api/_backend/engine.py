@@ -10,8 +10,13 @@ def assess(pid, value, ref_low=None, ref_high=None,
            age=None, sex=None, pregnant=False):
     p = PARAMS[pid]
     kb_lo, kb_hi, profile = get_range(pid, age, sex, pregnant)
-    lo = ref_low if ref_low is not None else kb_lo
-    hi = ref_high if ref_high is not None else kb_hi
+    # A printed range wins exactly, including one-sided limits
+    # ("SGPT 22.7 <50"): the missing side stays open instead of
+    # silently falling back to the KB range.
+    if ref_low is not None or ref_high is not None:
+        lo, hi = ref_low, ref_high
+    else:
+        lo, hi = kb_lo, kb_hi
     v = float(value)
     if p["crit_low"] is not None and v <= p["crit_low"]:
         status, sev = "critical_low", "critical"
@@ -25,6 +30,13 @@ def assess(pid, value, ref_low=None, ref_high=None,
         sev = "borderline" if v <= hi + abs(hi) * 0.1 else "attention"
     else:
         status, sev = "normal", "normal"
+    if sev == "attention" and (ref_low is not None or ref_high is not None) \
+            and (kb_lo is None or v >= kb_lo) \
+            and (kb_hi is None or v <= kb_hi):
+        # Outside the printed range but inside the typical KB range
+        # (e.g. absolute basophils 0 vs printed 20-100/µL): flag it
+        # as borderline, not attention. Printed status is unchanged.
+        sev = "borderline"
     reasons = (p["low_reasons"] if status.endswith("low") else
                p["high_reasons"] if status.endswith("high") else [])
     return {**{k: p[k] for k in ("id","name","category","unit","meaning","control")},
@@ -206,15 +218,119 @@ _UNIT_RE = re.compile(
     r"|/[A-Za-z0-9µμ%°²³]+(?:\s+[A-Za-z]+)?"
     r"|[A-Za-zµμ%°][A-Za-z0-9µμ%°²³]*(?:\s*/\s*[A-Za-z0-9µμ%°²³.]+){0,2})")
 
-def _read_value(pid, rest):
-    """Result value from text after the param name, in the KB unit, or None
-    if unsure: bracketed text and reference ranges are never the result,
-    and a reported unit with no known conversion is skipped, not guessed."""
+_INTERVAL_PIDS = {"urine_pus", "urine_epithelial", "urine_rbc"}
+_RANGE_NUM = r"[-+]?\d[\d,]*(?:\.\d+)?"
+_TWO_SIDED = re.compile(
+    rf"(?<![\d.,A-Za-z\\])({_RANGE_NUM})\s*(?:-|–|—|\x96|\x97|to)\s*"
+    rf"({_RANGE_NUM})(?!\d)", re.I)
+_ONE_SIDED = re.compile(
+    rf"(<=|>=|<|>|≤|≥)\s*=?\s*({_RANGE_NUM})(?!\d)")
+_LABELLED_RANGE = re.compile(
+    r"\b(sufficiency|desirable|normal(?:\s+range)?|"
+    r"reference(?:\s+range)?|expected(?:\s+range)?)\b", re.I)
+_BAD_BAND = re.compile(
+    r"\b(deficiency|insufficiency|toxicity|borderline|high|low)\b", re.I)
+
+
+def _range_number(token):
+    return float(token.replace(",", ""))
+
+
+def _printed_range_from(text):
+    """Printed reference range in text after a result, as raw
+    (ref_low, ref_high, end_index). Labelled normal/sufficiency/
+    desirable bands win; deficiency/toxicity/borderline bands are
+    never mistaken for the normal range. One-sided limits such as
+    '<50' give only ref_high."""
+    if not text:
+        return None, None, 0
+    label = _LABELLED_RANGE.search(text[:140])
+    if label:
+        seg = text[label.end():label.end() + 60]
+        m = _TWO_SIDED.search(seg)
+        if m:
+            return (_range_number(m.group(1)), _range_number(m.group(2)),
+                    label.end() + m.end())
+        m = _ONE_SIDED.search(seg)
+        if m:
+            value = _range_number(m.group(2))
+            if m.group(1) in ("<", "<=", "≤"):
+                return None, value, label.end() + m.end()
+            return value, None, label.end() + m.end()
+    for pattern in (_TWO_SIDED, _ONE_SIDED):
+        for m in pattern.finditer(text[:140]):
+            prefix = text[max(0, m.start() - 32):m.start()]
+            if _BAD_BAND.search(prefix):
+                continue  # e.g. "Deficiency <20" is not the normal range
+            if pattern is _TWO_SIDED:
+                return (_range_number(m.group(1)),
+                        _range_number(m.group(2)), m.end())
+            value = _range_number(m.group(2))
+            if m.group(1) in ("<", "<=", "≤"):
+                return None, value, m.end()
+            return value, None, m.end()
+    return None, None, 0
+
+
+def _known_unit_at(text):
+    text = (text or "").lstrip(" \t)]}*:;,")
+    si = re.match(r"(10\^\d{1,2}\s*/\s*[A-Za-zµμ]+|10(?:9|12)/L)\b",
+                  text, re.I)
+    if si:
+        return _norm_unit(si.group(1))
+    unit_m = _UNIT_RE.match(text)
+    if unit_m and _norm_unit(unit_m.group(1)) in _KNOWN_UNITS:
+        return _norm_unit(unit_m.group(1))
+    return ""
+
+
+def _converter(pid, unit, raw_value):
+    """Function converting reported-unit numbers into the KB unit, or
+    None when the unit is real but has no known conversion (skip,
+    never guess). The same converter is applied to the printed
+    range so value and range stay in the same unit."""
+    expected = _norm_unit(PARAMS[pid]["unit"])
+    if not unit or unit == expected or unit.startswith(expected + "/"):
+        return lambda x: x
+    factor = _PID_FACTOR.get((pid, unit), _UNIT_FACTOR.get((expected, unit)))
+    if factor is not None:
+        if unit.startswith("10^") or unit in ("109/l", "1012/l"):
+            # Some labs print a plain count (WBC 5700, range
+            # 4000-10000) beside a 10^9/L unit. If the raw value
+            # already sits in the KB range and the converted one is
+            # wildly outside it, keep raw value and raw range.
+            lo, hi, _p = get_range(pid)
+            converted = raw_value * factor
+            if lo is not None and hi is not None \
+                    and lo * 0.2 <= raw_value <= hi * 5 \
+                    and not (lo * 0.05 <= converted <= hi * 20):
+                return lambda x: x
+        return lambda x: x * factor
+    if pid == "hba1c" and unit == "mmol/mol":
+        return lambda x: 0.09148 * x + 2.152
+    if pid == "temp" and unit == "c":
+        return lambda x: x * 9 / 5 + 32
+    if unit in _KNOWN_UNITS:
+        return None
+    return lambda x: x  # flag/note word after the value (Low, High, ...)
+
+
+def _read_value_details(pid, rest):
+    """Result value + printed reference range from text after the
+    param name, converted into the KB unit, or None if unsure:
+    bracketed text and reference ranges are never the result, and a
+    reported unit with no known conversion is skipped, not guessed.
+    Urine microscopy counts printed as an interval (Pus Cells 2-3)
+    use the midpoint; the source line still shows the interval."""
     # Bracketed text is a reference range / note, never the result.
+    # Blank it at the same length so positions still align with rest
+    # and a bracketed printed range can be recovered from rest.
     cleaned = rest
     for _ in range(3):
-        stripped = re.sub(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}", " ", cleaned)
-        if stripped == cleaned: break
+        stripped = re.sub(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}",
+                          lambda m: " " * len(m.group(0)), cleaned)
+        if stripped == cleaned:
+            break
         cleaned = stripped
     m = _NUM.search(cleaned)
     if not m:
@@ -233,88 +349,197 @@ def _read_value(pid, rest):
                   and all(len(g) == 2 for g in groups[1:-1]))
         if not (western or indian):
             return None  # malformed grouping: could be a decimal comma
-    tail = cleaned[m.end():]
-    if re.match(r"[,\.]\d", tail):
+    tail = rest[m.end():]
+    tail_clean = cleaned[m.end():]
+    if re.match(r"[,\.]\d", tail_clean):
         return None  # e.g. 12,50 or 1.2.3 — ambiguous, skip
-    # A number joined to another by - / to is a range; by / or : a ratio
-    # (BP is handled separately). A second dash means "value - ref range".
-    range_m = re.match(r"\s*(?:-|–|—|to)\s*[-+]?\d[\d,]*(?:\.\d+)?", tail)
-    if range_m and not re.match(r"\s*(?:-|–|—)\s*\d",
-                                tail[range_m.end():]):
-        return None
-    expected = _norm_unit(PARAMS[pid]["unit"])
-    if re.match(r"\s*[/:]\s*\d", tail) and not _norm_unit(
-            tail.strip()).startswith(expected):
-        return None  # ratio, unless it is the unit itself (/100 WBC)
     value = float(token.replace(",", ""))
     if value < 0 and pid not in _NEGATIVE_OK:
         value = -value  # leading dash is a separator, e.g. "Hb -10.2"
+    # Urine microscopy interval result: "Pus Cells 2-3 0-5 /hpf".
+    interval = None
+    if pid in _INTERVAL_PIDS:
+        interval = re.match(
+            r"\s*(?:-|–|—|\x96|\x97)\s*([-+]?\d[\d,]*(?:\.\d+)?)(?!\d)",
+            tail_clean)
+        if interval:
+            other = float(interval.group(1).replace(",", ""))
+            value = (value + other) / 2
+            tail = tail[interval.end():]
+            tail_clean = tail_clean[interval.end():]
+    if not interval:
+        # A number joined to another by - / to is a range; by / or :
+        # a ratio (BP is handled separately). A second dash means
+        # "value - ref range".
+        range_m = re.match(r"\s*(?:-|–|—|to)\s*[-+]?\d[\d,]*(?:\.\d+)?",
+                           tail_clean)
+        if range_m and not re.match(r"\s*(?:-|–|—)\s*\d",
+                                    tail_clean[range_m.end():]):
+            return None
+        expected = _norm_unit(PARAMS[pid]["unit"])
+        if re.match(r"\s*[/:]\s*\d", tail_clean) and not _norm_unit(
+                tail_clean.strip()).startswith(expected):
+            return None  # ratio, unless it is the unit itself (/100 WBC)
     # Scale: "12.5 x10^3/µL", "4.5 ×10⁶/L", "1.5 lakh", "150 thousand".
     exp = re.match(r"\s*(?:x|×|\*)?\s*10\s*(?:\^|[-−])?\s*([0-9⁰¹²³⁴⁵⁶⁷⁸⁹])",
-                   tail, re.I)
+                   tail_clean, re.I)
     # "x10^9/L" is a scale; bare "10^9/L" is the unit itself (handled
-    # by _UNIT_FACTOR below), not a multiplier on the printed value.
-    if exp and ("x" in tail[:exp.end()].lower() or "×" in tail[:exp.end()]
-                or "*" in tail[:exp.end()]):
-        digit = exp.group(1).translate(str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789"))
-        value *= 10 ** int(digit); tail = tail[exp.end():]
+    # by _UNIT_FACTOR), not a multiplier on the printed value.
+    if exp and ("x" in tail_clean[:exp.end()].lower()
+                or "×" in tail_clean[:exp.end()]
+                or "*" in tail_clean[:exp.end()]):
+        digit = exp.group(1).translate(
+            str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789"))
+        value *= 10 ** int(digit)
+        tail = tail[exp.end():]
+        tail_clean = tail_clean[exp.end():]
     else:
         word = re.match(r"\s*(thousand|lakhs?|lac|million|crore)\b",
-                        tail, re.I)
+                        tail_clean, re.I)
         if word:
             value *= _WORD_MULT[word.group(1).lower()]
             tail = tail[word.end():]
-    unit_m = _UNIT_RE.match(tail)
-    unit = _norm_unit(unit_m.group(1)) if unit_m else ""
-    if unit not in _KNOWN_UNITS:
+            tail_clean = tail_clean[word.end():]
+    # Flag between value and range: "Absolute Basophil Count 0 L
+    # 0.02-0.10 109/L" — L/H is a low/high flag, not a litre unit.
+    flag = re.match(r"\s*[LH]\b(?=\s*(?:[-+0-9<>≤≥\(]|10(?:\^|9|12)))",
+                    tail_clean)
+    if flag and _norm_unit(PARAMS[pid]["unit"]) not in ("l", "ml"):
+        tail = tail[flag.end():]
+        tail_clean = tail_clean[flag.end():]
+    ref_low, ref_high, range_end = _printed_range_from(tail)
+    if ref_low is None and ref_high is None:
+        # Bracketed range before the value: "Haemoglobin (13-17) 10.2".
+        for bracket in re.finditer(r"\(([^)]*)\)|\[([^\]]*)\]",
+                                   rest[:m.start()]):
+            ref_low, ref_high, _end = _printed_range_from(
+                bracket.group(1) or bracket.group(2) or "")
+            if ref_low is not None or ref_high is not None:
+                break
+    unit = _known_unit_at(tail_clean)
+    if not unit and range_end:
+        unit = _known_unit_at(tail[range_end:range_end + 40])
+    if not unit:
         # Column layout: "169   150 - 410   109/L" — the unit sits
         # after the printed range, not right after the value.
         si = re.search(r"\b(10\^\d{1,2}/[A-Za-zµμ]+|10(?:9|12)/L)\b", tail)
         if si:
             unit = _norm_unit(si.group(1))
-    if not unit or unit == expected or unit.startswith(expected + "/"):
-        return round(value, 6)
-    factor = _PID_FACTOR.get((pid, unit), _UNIT_FACTOR.get((expected, unit)))
-    if factor is not None:
-        converted = value * factor
-        if unit.startswith("10^") or unit in ("109/l", "1012/l"):
-            # Some labs print a plain count (WBC 5700) beside a 10^9/L
-            # unit. If the raw value already sits in the KB range and
-            # the converted one is wildly outside it, keep the raw.
-            lo, hi, _p = get_range(pid)
-            if lo is not None and hi is not None \
-                    and lo * 0.2 <= value <= hi * 5 \
-                    and not (lo * 0.05 <= converted <= hi * 20):
-                return round(value, 6)
-        return round(converted, 6)
-    if pid == "hba1c" and unit == "mmol/mol":
-        return round(0.09148 * value + 2.152, 6)
-    if pid == "temp" and unit == "c":
-        return round(value * 9 / 5 + 32, 6)
-    if unit in _KNOWN_UNITS:
+    if not unit:
+        unit_m = _UNIT_RE.match(tail_clean)
+        unit = _norm_unit(unit_m.group(1)) if unit_m else ""
+    convert = _converter(pid, unit, value)
+    if convert is None:
         return None  # real unit, no known conversion: skip, don't guess
-    return round(value, 6)  # flag/note word after the value (Low, High, Hour, ...)
+    details = {"value": round(convert(value), 6), "unit": unit,
+               "raw_value": value}
+    if ref_low is not None or ref_high is not None:
+        lo = round(convert(ref_low), 6) if ref_low is not None else None
+        hi = round(convert(ref_high), 6) if ref_high is not None else None
+        if lo is None or hi is None or lo < hi:
+            details["ref_low"], details["ref_high"] = lo, hi
+    return details
+
+
+def _read_value(pid, rest):
+    details = _read_value_details(pid, rest)
+    return details["value"] if details else None
+
 
 _BARE_NUM = re.compile(r"^[-+]?\d[\d,]*(?:\.\d+)?$")
+_INTERVAL_LINE = re.compile(
+    r"^[-+]?\d[\d,]*(?:\.\d+)?\s*(?:-|–|—|\x96|\x97)\s*"
+    r"[-+]?\d[\d,]*(?:\.\d+)?$")
 _RANGE_LINE = re.compile(
-    r"^[-+]?\d[\d,]*(?:\.\d+)?\s*(?:-|–|—|to)\s*[-+]?\d[\d,]*(?:\.\d+)?$",
-    re.I)
+    r"^[-+]?\d[\d,]*(?:\.\d+)?\s*(?:-|–|—|\x96|\x97|to)\s*"
+    r"[-+]?\d[\d,]*(?:\.\d+)?$", re.I)
+_ONE_SIDED_LINE = re.compile(
+    r"^(?:<=|>=|<|>|≤|≥)\s*=?\s*[-+]?\d[\d,]*(?:\.\d+)?$")
+_QUALIFIERS = {"fbs": r"fasting", "ppbs": r"post[\s-]*prandial"}
 
-def _lookahead_value(pid, lines, i):
+
+def _line_starts_param(line):
+    return any((m := pat.search(line)) and m.start() <= 2
+               for _pid, pat in _PATTERNS)
+
+
+def _lookahead_details(pid, lines, i):
     """Column-layout PDFs (pure-Python extraction, no pdftotext) put
     name / value / range / unit on separate lines:
         Haemoglobin | 13.8 | 13-17 | g/dL
         Platelet Count (PLT) | 169 | 150 - 410 | 10 | 9 | /L
-    If the line after the name is a bare number, take it as the value
-    and the following unit line (skipping the printed range) as unit.
-    Returns (value, last_line_index_used) or (None, i)."""
-    if i + 1 >= len(lines) or not _BARE_NUM.match(lines[i + 1]):
+        Glucose (F) | Fasting | 78.8 | 60 - 100 | mg/dl
+        SGPT | 22.7 | < | 50 | U/L
+    Collect the value line, printed-range lines (including labelled
+    desirable/sufficiency bands) and the unit line, skipping flags
+    and non-normal bands. Returns (details, last_line_index_used)."""
+    if i + 1 >= len(lines):
         return None, i
-    unit, last = "", i + 1
-    j = i + 2
-    while j < min(i + 7, len(lines)):
+    value_i = i + 1
+    qualifier = _QUALIFIERS.get(pid)
+    if qualifier:
+        qm = re.match(rf"{qualifier}\b\s*[:\-]?\s*(.*)$",
+                       lines[value_i], re.I)
+        if qm:
+            if qm.group(1).strip():
+                details = _read_value_details(pid, " " + qm.group(1))
+                return details, (value_i if details else i)
+            value_i += 1
+            if value_i >= len(lines):
+                return None, i
+    first = lines[value_i]
+    if not _BARE_NUM.match(first) and not (
+            pid in _INTERVAL_PIDS and _INTERVAL_LINE.match(first)):
+        return None, i
+    range_parts, unit, last = [], "", value_i
+    skip_band_value = False
+    j = value_i + 1
+    while j < min(value_i + 14, len(lines)):
         ln = lines[j]
+        if ln.startswith("**END OF REPORT**") \
+                or ln.startswith("Patient Name"):
+            break
+        if skip_band_value:
+            # Value line of a split non-normal band, e.g.
+            # "Deficiency <" then "20 ng/ml" — never the range/unit.
+            skip_band_value = False
+            j += 1
+            continue
         if _RANGE_LINE.match(ln):
+            range_parts.append(ln)
+            last = j
+            j += 1
+            continue
+        if _ONE_SIDED_LINE.match(ln):
+            range_parts.append(ln)
+            last = j
+            j += 1
+            continue
+        if ln in ("<", ">", "<=", ">=", "≤", "≥") \
+                and j + 1 < len(lines) and _BARE_NUM.match(lines[j + 1]):
+            range_parts.append(ln + " " + lines[j + 1])
+            last = j + 1
+            j += 2
+            continue
+        if _LABELLED_RANGE.search(ln):
+            range_parts.append(ln)
+            last = j
+            j += 1
+            continue
+        if re.match(r"(deficiency|insufficiency|toxicity|borderline|"
+                    r"high|low)\b", ln, re.I):
+            # Non-normal band: skip it (and its split value line) so
+            # a following sufficiency band / unit can still be found.
+            skip_band_value = bool(re.search(r"[<>≤≥]\s*$", ln))
+            j += 1
+            continue
+        if range_parts and re.match(r"^=\s*[-+]?\d", ln):
+            range_parts.append(ln)  # "Desirable: <" then "= 200"
+            last = j
+            j += 1
+            continue
+        if ln in ("L", "H"):
+            last = j
             j += 1
             continue
         if ln == "10" and j + 2 < len(lines) \
@@ -323,18 +548,36 @@ def _lookahead_value(pid, lines, i):
             unit, last = f"10^{lines[j + 1]}{lines[j + 2]}", j + 2
             break
         unit_m = _UNIT_RE.match(ln)
-        if unit_m and _norm_unit(unit_m.group(1)) in _KNOWN_UNITS:
+        if unit_m and _norm_unit(unit_m.group(1)) in _KNOWN_UNITS \
+                and not _line_starts_param(ln):
             unit, last = unit_m.group(1), j
+            break
+        if _line_starts_param(ln):
+            break
+        if range_parts and j <= value_i + 11:
+            j += 1  # method lines between range and unit
+            continue
         break
-    value = _read_value(pid, f" {lines[i + 1]} {unit}")
-    return value, (last if value is not None else i)
+    details = _read_value_details(
+        pid, f" {first} {' '.join(range_parts)} {unit}")
+    return details, (last if details else i)
+
+
+def _lookahead_value(pid, lines, i):
+    details, last = _lookahead_details(pid, lines, i)
+    return (details["value"] if details else None), last
 
 
 def parse_report_details(text):
-    """Extract {param_id: value} from pasted/OCR'd report text.
-    User must confirm values before trusting (OCR can err)."""
-    found, sources, used_lines = {}, {}, set()
+    """Extract {param_id: value}, source lines and printed reference
+    ranges from pasted/OCR'd report text. Ranges are converted into
+    the KB unit with the same converter as the value and take
+    priority over KB ranges in analyze(). User must confirm values
+    before trusting (OCR can err)."""
+    found, sources, ranges, used_lines = {}, {}, {}, set()
     text = _clean_pdf_escapes(text)
+    # Some extractors mangle en/em dashes in range bands.
+    text = text.replace("\x96", "–").replace("\x97", "—")
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     for pid, pat in _PATTERNS:
         if pid in found:
@@ -345,18 +588,41 @@ def parse_report_details(text):
             m = pat.search(ln)
             if not m:
                 continue
-            value = _read_value(pid, ln[m.end():])
+            details = _read_value_details(pid, ln[m.end():])
+            last = i
             used_lines.add(i)  # this line belongs to this param either way
-            if value is None:
-                value, last = _lookahead_value(pid, lines, i)
-                if value is not None:
+            if details is None:
+                details, last = _lookahead_details(pid, lines, i)
+                if details is not None:
                     used_lines.update(range(i, last + 1))
-                    found[pid] = value
-                    sources[pid] = " ".join(lines[i:last + 1])
+            if details is None:
+                continue  # rejected (range/bracket/unit): keep looking
+            found[pid] = details["value"]
+            sources[pid] = " ".join(lines[i:last + 1])
+            if "ref_low" in details:
+                ranges[pid] = {"ref_low": details["ref_low"],
+                               "ref_high": details["ref_high"]}
+            else:
+                # Labelled normal band on a following line, e.g.
+                # Vitamin D value line, then "Sufficiency 30-100".
+                for j in range(last + 1, min(last + 5, len(lines))):
+                    if j in used_lines or not _LABELLED_RANGE.search(lines[j]):
+                        continue
+                    lo, hi, _end = _printed_range_from(lines[j])
+                    if lo is None and hi is None:
+                        continue
+                    convert = _converter(pid, details.get("unit", ""),
+                                         details.get("raw_value",
+                                                     details["value"]))
+                    if convert is None:
+                        break
+                    ranges[pid] = {
+                        "ref_low": round(convert(lo), 6) if lo is not None else None,
+                        "ref_high": round(convert(hi), 6) if hi is not None else None}
+                    sources[pid] += " | " + lines[j]
+                    used_lines.add(j)
                     break
-            if value is not None:
-                found[pid] = value; sources[pid] = ln; break
-            # rejected (range/bracket/unit): keep looking on later lines
+            break
     # BP written as 128/84; bracketed readings are reference text, skip them
     plain = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text)
     m = re.search(r"(?<!\d)(\d{2,3})\s*/\s*(\d{2,3})(?!\d)", plain)
@@ -364,7 +630,7 @@ def parse_report_details(text):
         line = next((ln for ln in lines if m.group(0) in ln), m.group(0))
         if "bp_sys" not in found: found["bp_sys"] = float(m.group(1)); sources["bp_sys"] = line
         if "bp_dia" not in found: found["bp_dia"] = float(m.group(2)); sources["bp_dia"] = line
-    return {"values": found, "sources": sources}
+    return {"values": found, "sources": sources, "ranges": ranges}
 
 def parse_report_text(text):
     return parse_report_details(text)["values"]
