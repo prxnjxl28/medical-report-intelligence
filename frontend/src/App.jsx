@@ -63,7 +63,8 @@ export default function App() {
   const [result, setResult] = useState(null)
   const [view, setView] = useState('body')
   const [selectedId, setSelectedId] = useState(null)
-  const [sheetH, setSheetH] = useState(300)
+  const [sheetH, setSheetH] = useState(440)
+  const [focusId, setFocusId] = useState(null)
   const [rxText, setRxText] = useState('')
   const [rxMsg, setRxMsg] = useState('')
   const [rxResult, setRxResult] = useState(null)
@@ -86,7 +87,7 @@ export default function App() {
   const nameOf = (id) => (params.find((p) => p.id === id) || {}).name || id
   const unitOf = (id) => (params.find((p) => p.id === id) || {}).unit || ''
   // Never mix one report's values or profile into the next one.
-  const resetReport = () => { setValues({}); setSources({}); setText(''); setMsg(''); setResult(null); setAge(''); setSex(''); setPregnant(false) }
+  const resetReport = () => { setValues({}); setSources({}); setText(''); setMsg(''); setResult(null); setAge(''); setSex(''); setPregnant(false); setFocusId(null) }
   const merge = (v, s) => { setValues((p) => ({ ...p, ...(v || {}) })); setSources((p) => ({ ...p, ...(s || {}) })) }
 
   async function parseText(txt = text) {
@@ -128,7 +129,7 @@ export default function App() {
     setBusy('analyze')
     try {
       const r = await api.analyze(values, ageNum, sex || null, pregnant)
-      setResult(r); setSelectedId(r.cards[0]?.id || null); setStep(4)
+      setResult(r); setSelectedId(r.cards[0]?.id || null); setFocusId(null); setMsg(''); setStep(4)
     } catch { setMsg(t('add.apiError')) } finally { setBusy('') }
   }
   async function uploadRx() {
@@ -426,16 +427,16 @@ export default function App() {
           <section className="hero">
             <p className="hero-sub">{t('results.dragHint')}</p>
             <div className="hero-canvas">
-              <Body3D markers={markers} selected={selMarker} reducedMotion={reducedMotion}
+              <Body3D markers={markers} selected={selMarker} focus={markers.find((m) => m.id === focusId) || null} reducedMotion={reducedMotion}
                 loadingLabel={t('app.bodyLoading')}
-                onSelect={(m) => { if (m) { setSelectedId(m.cardIds[0]); setSheetH((h) => Math.max(h, 300)) } }} />
+                onSelect={(m) => { if (m) { setSelectedId(m.cardIds[0]); setFocusId(m.id); setSheetH((h) => Math.max(h, 440)) } else setFocusId(null) }} />
             </div>
             <div className="sheet" style={{ height: sheetH }}>
               <div className="sheet-handle" role="slider" aria-label={t('results.dragSheet')}
                 aria-valuenow={sheetH} tabIndex={0}
-                onKeyDown={(e) => setSheetH((h) => Math.max(180, Math.min(560, h + (e.key === 'ArrowUp' ? 40 : e.key === 'ArrowDown' ? -40 : 0))))}
+                onKeyDown={(e) => setSheetH((h) => Math.max(220, Math.min(680, h + (e.key === 'ArrowUp' ? 40 : e.key === 'ArrowDown' ? -40 : 0))))}
                 onPointerDown={(e) => { dragRef.current = { y: e.clientY, h: sheetH }; e.currentTarget.setPointerCapture(e.pointerId) }}
-                onPointerMove={(e) => { if (dragRef.current) setSheetH(Math.max(180, Math.min(560, dragRef.current.h + dragRef.current.y - e.clientY))) }}
+                onPointerMove={(e) => { if (dragRef.current) setSheetH(Math.max(220, Math.min(680, dragRef.current.h + dragRef.current.y - e.clientY))) }}
                 onPointerUp={() => { dragRef.current = null }} />
               <div className="sheet-head"><div>
                 <small style={{ color: STATUS[selCard.severity] }}>{t(`markers.${organFor(selCard)}`)} · {statusLabel(selCard)}</small>
@@ -444,6 +445,7 @@ export default function App() {
                   {selCard.value}<small> {selCard.unit}</small></div></div>
               <small>{trend(selCard)}</small>
               {rangeBar(selCard)}
+              {cardDetail(selCard)}
               {organCards.length > 1 && (
                 <div className="organ-tests" aria-label={t(`markers.${organFor(selCard)}`)}>
                   {organCards.map((c) => (
@@ -451,7 +453,6 @@ export default function App() {
                       aria-pressed={c.id === selCard.id} onClick={() => setSelectedId(c.id)}>
                       {c.name}: {c.value} {c.unit} · {statusLabel(c)}</button>))}
                 </div>)}
-              {cardDetail(selCard)}
             </div>
           </section>)}
 

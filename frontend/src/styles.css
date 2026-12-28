@@ -64,8 +64,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .hero-canvas:active { cursor: grabbing; }
 .sheet { position: relative; margin: 12px; background: rgba(234,244,255,.08);
   backdrop-filter: blur(14px); border: 1px solid rgba(234,244,255,.18);
-  border-radius: 22px; padding: 8px 20px 16px; overflow: auto; touch-action: none; }
-.sheet-handle { width: 52px; height: 5px; border-radius: 99px;
+  border-radius: 22px; padding: 8px 20px 16px; overflow: auto; touch-action: pan-y; }
+.sheet-handle { touch-action: none; width: 52px; height: 5px; border-radius: 99px;
   background: rgba(234,244,255,.45); margin: 6px auto 12px; cursor: grab; touch-action: none; }
 .sheet-head { display: flex; justify-content: space-between; align-items: end; gap: 12px; }
 .sheet-head h2 { margin: 2px 0; }

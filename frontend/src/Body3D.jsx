@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useRef, useEffect } from 'react'
+import { Suspense, useMemo, useRef, useEffect, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { OrbitControls, Html, useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
@@ -8,7 +8,7 @@ import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.j
 // tools/generate-human-glb.mjs: SDF + marching tetrahedra, single component,
 // neck/joints/hands/feet included). Particles are sampled from its surface —
 // no overlapping ovals. Drag rotates; tapping a marker flies the camera to it.
-const BODY_H = 3.98  // mesh y ≈ -1.98..1.87 + a little padding
+const BODY_H = 4.15  // mesh y ≈ -1.98..1.87 + a little padding
 const BODY_W = 2.1   // labels are a 2D overlay now, not in the 3D fit
 const CENTER_Y = -0.05
 
@@ -17,7 +17,7 @@ function useFitDistance() {
   return useMemo(() => {
     const t = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)
     const aspect = size.width / Math.max(1, size.height)
-    return Math.max(BODY_H / 2 / t, BODY_W / 2 / (t * aspect)) * 1.04
+    return Math.max(BODY_H / 2 / t, BODY_W / 2 / (t * aspect)) * 1.12
   }, [size, camera])
 }
 
@@ -27,8 +27,8 @@ function Rig({ focus, controls, reducedMotion }) {
   const goal = useRef(null)
   useEffect(() => {
     goal.current = focus && !focus.whole
-      ? { pos: new THREE.Vector3(focus.pos[0] * 2.4, focus.pos[1] + .14, 2.05),
-          tgt: new THREE.Vector3(...focus.pos) }
+      ? { pos: new THREE.Vector3(focus.pos[0] * .8, CENTER_Y + (focus.pos[1] - CENTER_Y) * .3, fit * .86),
+          tgt: new THREE.Vector3(0, CENTER_Y + (focus.pos[1] - CENTER_Y) * .18, 0) }
       : { pos: new THREE.Vector3(0, CENTER_Y, fit), tgt: new THREE.Vector3(0, CENTER_Y, 0) }
   }, [focus, fit])
   useFrame(() => {
@@ -141,10 +141,29 @@ function layoutLabels(markers) {
   return placed
 }
 
-export default function Body3D({ markers = [], selected = null, onSelect = () => {}, reducedMotion = false, loadingLabel = "Loading…", autoRotate = false }) {
+// Projects each marker dot to screen % so an SVG line can connect every
+// label to its dot, tracking rotation.
+function Projector({ markers, onProject }) {
+  const { camera } = useThree()
+  const frame = useRef(0), last = useRef('')
+  useFrame(() => {
+    if (++frame.current % 3) return
+    const out = {}
+    for (const m of markers) {
+      const v = new THREE.Vector3(...m.pos).project(camera)
+      out[m.id] = { x: (v.x * .5 + .5) * 100, y: (-v.y * .5 + .5) * 100, behind: v.z > 1 }
+    }
+    const key = JSON.stringify(Object.values(out).map((o) => [Math.round(o.x), Math.round(o.y), o.behind]))
+    if (key !== last.current) { last.current = key; onProject(out) }
+  })
+  return null
+}
+
+export default function Body3D({ markers = [], selected = null, focus = null, onSelect = () => {}, reducedMotion = false, loadingLabel = "Loading…", autoRotate = false }) {
   const controls = useRef()
   const whole = markers.find((m) => m.whole)
   const labels = layoutLabels(markers)
+  const [dots, setDots] = useState({})
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
     <Canvas camera={{ position: [0, CENTER_Y, 6.4], fov: 40 }} dpr={[1, 2]}
@@ -159,8 +178,22 @@ export default function Body3D({ markers = [], selected = null, onSelect = () =>
       <OrbitControls ref={controls} enablePan={false} enableDamping={!reducedMotion} dampingFactor={.08}
         autoRotate={autoRotate && !reducedMotion} autoRotateSpeed={1.2}
         minDistance={1.3} maxDistance={9} rotateSpeed={.7} target={[0, CENTER_Y, 0]} />
-      <Rig focus={selected} controls={controls} reducedMotion={reducedMotion} />
+      <Rig focus={focus} controls={controls} reducedMotion={reducedMotion} />
+      <Projector markers={markers} onProject={setDots} />
     </Canvas>
+    <svg aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 4, pointerEvents: 'none' }}
+      viewBox="0 0 100 100" preserveAspectRatio="none">
+      {labels.map(({ m, top }) => {
+        const d = dots[m.id]
+        if (!d || d.behind || d.x < 0 || d.x > 100 || d.y < 0 || d.y > 100) return null
+        const lx = m.side === 'left' ? 17 : 83
+        return (<g key={m.id}>
+          <line x1={lx} y1={top} x2={d.x} y2={d.y} stroke={m.color} strokeWidth=".35"
+            strokeDasharray="1.2 1" opacity=".75" vectorEffect="non-scaling-stroke" />
+          <circle cx={d.x} cy={d.y} r=".8" fill={m.color} />
+        </g>)
+      })}
+    </svg>
     {labels.map(({ m, top }) => (
       <button key={m.id} onClick={() => onSelect(m)}
         aria-label={`${m.organ}: ${m.name}`}
