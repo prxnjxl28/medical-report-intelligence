@@ -1,0 +1,122 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Medical Report Intelligence</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0A1630;color:#EAF4FF;margin:0;padding:20px}
+.wrap{max-width:900px;margin:auto}h1{font-size:28px}.sub{color:#9db8d8}
+.card{background:rgba(234,244,255,.06);border:1px solid rgba(234,244,255,.2);border-radius:14px;padding:16px;margin:12px 0}
+textarea,input,select{background:#0A1630;color:#EAF4FF;border:1px solid rgba(234,244,255,.2);border-radius:8px;padding:9px}
+textarea{width:100%;min-height:130px;box-sizing:border-box}
+button{background:#3EE6C4;color:#0A1630;border:0;border-radius:9px;padding:10px 16px;cursor:pointer;font-weight:600}
+button.ghost{background:transparent;border:1px solid rgba(234,244,255,.35)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;align-items:center}
+.badge{padding:2px 10px;border-radius:99px;font-size:12px;font-weight:700}
+.normal{background:#14532d}.borderline{background:#713f12}.attention{background:#7c2d12}.critical{background:#991b1b}
+small{color:#9db8d8}ul{margin:6px 0;padding-left:18px}.urgent{background:#991b1b;padding:12px;border-radius:10px}
+</style></head><body><div class="wrap">
+<h1>Medical Report Intelligence</h1>
+<p class="sub">Understand your lab report in plain English.</p>
+<div class="card"><b>1) Upload a report PDF or photo</b>
+<small>Values are read first and shown to you. Nothing is analysed until you confirm them.</small>
+<div class="row"><label><small><input type="checkbox" id="consent"> I agree to upload this file. It will be read once, then deleted. It is not stored or logged.</small></label></div>
+<div class="row"><input type="file" id="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif">
+<button onclick="uploadFile()">Upload and read values</button></div>
+<div id="uploadmsg"></div></div>
+<div class="card"><b>Or paste the report text</b> <small>(copy text from a PDF)</small>
+<textarea id="text" placeholder="Hemoglobin 10.2 g/dL&#10;Fasting Blood Sugar 118 mg/dL&#10;TSH 6.8 ..."></textarea>
+<div class="row"><button onclick="parseText()">Read values</button>
+<button class="ghost" onclick="demo()">Try a demo report</button></div>
+<div id="confirm"></div></div>
+<div class="card"><b>Age and sex</b>
+<small>Normal ranges can differ by age, sex and pregnancy. A range printed on your report takes priority.</small>
+<div class="row"><input id="age" type="number" min="0" max="120" placeholder="Age (years)" style="width:120px">
+<select id="sex"><option value="">Choose sex</option><option value="female">Female</option><option value="male">Male</option></select>
+<label><small><input type="checkbox" id="pregnant"> Pregnancy</small></label></div></div>
+<div class="card"><b>2) Or add values yourself</b>
+<div class="row"><select id="param"></select><input id="val" type="number" step="any" placeholder="value">
+<button class="ghost" onclick="addManual()">Add</button></div>
+<div id="picked"></div>
+<div class="row"><button onclick="run()">Show my results</button>
+<button class="ghost" onclick="saveReport()">Save for trend comparison</button>
+<button class="ghost" onclick="deleteSaved()">Delete saved data</button></div>
+<small>Saved data stays only on this device. Delete it any time.</small></div>
+<div id="out"></div>
+<div class="card"><b>3) Explain a prescription</b>
+<small>See what each medicine is generally used for and what timing codes mean. <b>Doses are never shown or recommended here.</b></small>
+<div class="row"><label><small><input type="checkbox" id="rxconsent"> I agree to upload this file. It will be read once, then deleted. It is not stored or logged.</small></label></div>
+<div class="row"><input type="file" id="rxfile" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif">
+<button onclick="uploadRx()">Read the prescription</button></div>
+<small>Check the medicine names against the paper — handwriting can be misread.</small>
+<textarea id="rx" placeholder="Tab Dolo 1-0-1 after food&#10;Tab Pantocid OD in the morning&#10;Tab Telma OD"></textarea>
+<div class="row"><button onclick="explainRx()">Explain</button></div>
+<div id="rxmsg"></div>
+<div id="rxout"></div></div>
+<p><small>This is an educational tool, not a diagnosis. Please confirm with a doctor. If a value is critical, contact a doctor or emergency service now. Never change a medicine or dose on your own.</small></p>
+</div><script>
+let values={}, PARAMS=[];
+fetch('/api/params').then(r=>r.json()).then(ps=>{PARAMS=ps;
+ document.getElementById('param').innerHTML=ps.map(p=>`<option value="${p.id}">${p.category} · ${p.name} (${p.unit})</option>`).join('')});
+const name=id=>(PARAMS.find(p=>p.id==id)||{}).name||id;
+function showPicked(){document.getElementById('picked').innerHTML=
+ Object.entries(values).map(([k,v])=>`<span class="badge borderline">${name(k)}: ${v}</span>`).join(' ')||'<small>No values yet.</small>'}
+async function parseText(){const t=document.getElementById('text').value;
+ const r=await fetch('/api/parse',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
+ const d=await r.json();values={...values,...d.values};showPicked();
+ document.getElementById('confirm').innerHTML=`<small>${Object.keys(d.values).length} values found. ${d.note}</small>`}
+function demo(){document.getElementById('text').value=
+`Hemoglobin 10.2 g/dL\nWBC 12500 /uL\nPlatelets 1.1 lakh/uL\nFasting Blood Sugar 118 mg/dL\nHbA1c 6.1 %\nTotal Cholesterol 232 mg/dL\nLDL 148 mg/dL\nHDL 36 mg/dL\nSGPT 68 U/L\nCreatinine 1.1 mg/dL\nTSH 6.8 uIU/mL\nVitamin D 14 ng/mL\nVitamin B12 160 pg/mL\nBP 138/88 mmHg\nSpO2 97 %`;parseText()}
+async function uploadFile(){const f=document.getElementById('file').files[0];
+ const bad=checkFile(f,'consent');if(bad)return alert(bad);
+ const fd=new FormData();fd.append('consent','true');fd.append('file',f);
+ const r=await fetch('/api/upload',{method:'POST',body:fd});const d=await r.json();
+ const msg=document.getElementById('uploadmsg');
+ if(d.error){msg.innerHTML=`<small> ${d.error}</small>`;return}
+ if(d.text)document.getElementById('text').value=d.text;
+ values={...values,...(d.values||{})};showPicked();document.getElementById('file').value='';
+ msg.innerHTML=`<small>${d.kind} · ${d.method} · ${Object.keys(d.values||{}).length} values found.
+ ${d.warning?' '+d.warning+' ':''} ${d.note}</small>`}
+async function uploadRx(){const f=document.getElementById('rxfile').files[0];
+ const bad=checkFile(f,'rxconsent');if(bad)return alert(bad);
+ const fd=new FormData();fd.append('consent','true');fd.append('file',f);
+ const r=await fetch('/api/prescription/upload',{method:'POST',body:fd});const d=await r.json();
+ const msg=document.getElementById('rxmsg');
+ if(d.error){msg.innerHTML=`<small> ${d.error}</small>`;return}
+ document.getElementById('rxfile').value='';if(d.text)document.getElementById('rx').value=d.text;
+ msg.innerHTML=`<small>${d.kind} · ${d.method} · ${d.count} medicines found.
+ ${d.warning?' '+d.warning+' ':''} ${d.note}</small>`;
+ renderRx(d)}
+async function explainRx(){const t=document.getElementById('rx').value;
+ const r=await fetch('/api/prescription',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
+ const d=await r.json();renderRx(d)}
+function renderRx(d){
+ document.getElementById('rxout').innerHTML=
+ (d.medicines.length?d.medicines.map(m=>`<div class="card"><b>${m.medicine}</b>
+  <small>(${m.matched_as})</small><p>${m.purpose}</p>
+  <p><b>Timing:</b> ${m.general_timing}</p>
+  ${m.timing_codes_on_prescription.length?`<p><b>Prescription code:</b> ${m.timing_codes_on_prescription.join(' · ')}</p>`:''}
+  ${m.cautions.length?`<b>Please note:</b><ul>${m.cautions.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</div>`).join('')
+ :'<small>No recognised medicine was found. Please confirm the names with a doctor or pharmacist.</small>')
+ +`<p><small>${d.note}<br>${d.disclaimer}</small></p>`}
+function addManual(){const id=document.getElementById('param').value,v=parseFloat(document.getElementById('val').value);
+ if(!isNaN(v)){values[id]=v;showPicked()}}
+async function run(){if(!Object.keys(values).length)return alert('Add at least one value first.');
+ const ageRaw=document.getElementById('age').value,age=ageRaw===''?null:Number(ageRaw);
+ if(age!==null&&(!Number.isFinite(age)||age<0||age>120))return alert('Please enter an age between 0 and 120 years, or leave it blank.');
+ const r=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values,age:age,sex:document.getElementById('sex').value||null,pregnant:document.getElementById('pregnant').checked})});
+ const d=await r.json();const prev=JSON.parse(localStorage.getItem('mri_prev')||'{}');
+ let h=d.urgent.length?`<div class="urgent">Critical: ${d.urgent.join(', ')}. Please contact a doctor or emergency service now.</div>`:'';
+ h+=`<div class="card"><b>Overview:</b> Critical ${d.counts.critical} · Needs attention ${d.counts.attention} · Borderline ${d.counts.borderline} · Normal ${d.counts.normal}</div>`;
+ h+=d.cards.map(c=>{const tr=prev[c.id]!=null?(c.value>prev[c.id]?' ↑ previously '+prev[c.id]:c.value<prev[c.id]?' ↓ previously '+prev[c.id]:' = unchanged'):'';
+  return `<div class="card"><b>${c.name}</b> — ${c.value} ${c.unit}
+  <span class="badge ${c.severity}">${c.status.replace('_',' ')}</span>
+  <small>Normal: ${c.ref_low??'—'} – ${c.ref_high??'—'} ${c.unit}${c.range_profile?' ('+c.range_profile+' range)':''}${tr}</small>
+  <p>${c.meaning}</p>
+  ${c.possible_reasons.length?`<b>Possible reasons:</b><ul>${c.possible_reasons.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}
+  ${c.severity!='normal'?`<b>Next steps:</b><ul>${c.control.map(x=>`<li>${x}</li>`).join('')}</ul>`:''}</div>`}).join('');
+ h+=`<p><small>${d.disclaimer}</small></p>`;
+ document.getElementById('out').innerHTML=h;window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'})}
+function saveReport(){localStorage.setItem('mri_prev',JSON.stringify(values));alert('Saved. Your next report will show how values have changed.')}
+function deleteSaved(){localStorage.removeItem('mri_prev');alert('Saved data deleted from this device.')}
+function checkFile(f,consentId){if(!f)return 'Choose a PDF or photo first.';if(!document.getElementById(consentId).checked)return 'Please tick the consent box before uploading.';if(f.size>10*1024*1024)return 'That file is larger than 10 MB. Please choose a smaller file.';const ext=(f.name.split('.').pop()||'').toLowerCase();if(!['pdf','png','jpg','jpeg','webp','gif','bmp','tif','tiff','heic','heif'].includes(ext))return 'Please choose a PDF, PNG, JPG, WebP, GIF, BMP, TIFF or HEIC file (up to 10 MB).';return null}
+showPicked();
+</script></body></html>

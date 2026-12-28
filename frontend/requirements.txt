@@ -1,0 +1,12 @@
+fastapi
+python-multipart
+pydantic
+pypdf
+Pillow
+pytesseract
+
+
+
+
+
+

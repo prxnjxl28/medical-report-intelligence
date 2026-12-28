@@ -13,9 +13,17 @@ import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from kb import PARAMS
-from engine import analyze, parse_report_text
-from extract import extract_upload, MAX_UPLOAD_BYTES
+from engine import analyze, parse_report_text, parse_report_details
+from extract import extract_upload
 from prescription import explain_prescription, explain_prescription_upload
+from security import (AGE_ERROR, CONSENT_ERROR, GENERIC_ERROR, MAX_TEXT_CHARS,
+                      MAX_UPLOAD_BYTES, TEXT_TOO_LARGE_ERROR, TOO_LARGE_ERROR,
+                      RateLimiter, has_consent, rate_limit_error, valid_age)
+
+# Privacy: report/prescription text is never logged (log_message is a
+# no-op below) and uploads are memory/temp-dir only, deleted after read.
+limiter = RateLimiter()
+MAX_BODY_BYTES = MAX_UPLOAD_BYTES * 4 // 3 + 1024 * 1024  # base64 headroom
 
 FRONT_DIR = os.path.join(os.path.dirname(__file__), "..", "frontend")
 DIST = os.path.join(FRONT_DIR, "dist")
@@ -47,12 +55,21 @@ def parse_multipart(body: bytes, content_type: str):
 
 
 class H(BaseHTTPRequestHandler):
-    def _json(self, obj, code=200):
+    def _json(self, obj, code=200, headers=None):
         b = json.dumps(obj).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(b))); self.end_headers()
         self.wfile.write(b)
+
+    def _rate(self, bucket):
+        ok, retry = limiter.check(bucket, self.client_address[0])
+        if ok:
+            return False
+        self._json(rate_limit_error(retry), 429, {"Retry-After": str(retry)})
+        return True
 
     def do_GET(self):
         if self.path == "/api/params":
@@ -78,44 +95,61 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
+            bucket = "upload" if self.path in (
+                "/api/upload", "/api/prescription/upload") else "api"
+            if self._rate(bucket):
+                return
             length = int(self.headers.get("Content-Length", 0))
-            if length > MAX_UPLOAD_BYTES + 1024 * 1024:
-                return self._json({"error": "File 10 MB se badi hai."}, 413)
+            if length > MAX_BODY_BYTES:
+                return self._json(TOO_LARGE_ERROR, 413)
             raw = self.rfile.read(length) if length else b""
             ctype = self.headers.get("Content-Type", "")
             if self.path in ("/api/upload", "/api/prescription/upload"):
                 if "multipart/form-data" in ctype:
                     parts = parse_multipart(raw, ctype)
+                    consent = parts.get("consent", ("", b""))[1].decode(
+                        "utf-8", "replace")
                     filename, data = parts.get("file", ("", b""))
                 else:
                     body = json.loads(raw or b"{}")
+                    consent = body.get("consent")
                     filename = body.get("filename", "")
-                    data = base64.b64decode(body.get("data_base64", ""))
-                if self.path == "/api/prescription/upload":
-                    result = explain_prescription_upload(data, filename)
-                    return self._json(
-                        result, 200 if result["ok"] or result.get("warning") else 400)
-                result = extract_upload(data, filename)
-                if result.get("text"):
-                    result["values"] = parse_report_text(result["text"])
-                else:
-                    result["values"] = {}
+                    if not has_consent(consent):
+                        return self._json(CONSENT_ERROR, 403)
+                    data = base64.b64decode(body.get("data_base64", ""),
+                                            validate=True)
+                if not has_consent(consent):
+                    return self._json(CONSENT_ERROR, 403)
+                try:
+                    if self.path == "/api/prescription/upload":
+                        result = explain_prescription_upload(data, filename)
+                        return self._json(
+                            result, 200 if result["ok"] or result.get("warning") else 400)
+                    result = extract_upload(data, filename)
+                finally:
+                    del data  # memory/temp only — deleted after reading
+                result.update(parse_report_details(result["text"]) if result.get("text")
+                              else {"values": {}, "sources": {}})
                 return self._json(result, 200 if result["ok"] or result.get("warning") else 400)
             body = json.loads(raw or b"{}")
+            if len(body.get("text") or "") > MAX_TEXT_CHARS:
+                return self._json(TEXT_TOO_LARGE_ERROR, 413)
             if self.path == "/api/analyze":
+                if not valid_age(body.get("age")):
+                    return self._json(AGE_ERROR, 400)
                 self._json(analyze(body.get("values", {}),
                                    age=body.get("age"), sex=body.get("sex"),
                                    pregnant=bool(body.get("pregnant"))))
             elif self.path == "/api/parse":
-                vals = parse_report_text(body.get("text", ""))
-                self._json({"values": vals,
-                            "note": "Values confirm karo — OCR/paste me galti ho sakti hai."})
+                self._json({**parse_report_details(body.get("text", "")),
+                            "note": "Please confirm the values — OCR or pasted text can contain errors."})
             elif self.path == "/api/prescription":
                 self._json(explain_prescription(body.get("text", "")))
             else:
                 self._json({"error": "not found"}, 404)
-        except Exception as e:
-            self._json({"error": str(e)}, 400)
+        except Exception:
+            # Generic only — never echo input (it may be report text).
+            self._json(GENERIC_ERROR, 400)
 
     def log_message(self, *a):
         pass

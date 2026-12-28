@@ -1,6 +1,6 @@
-import { Suspense, useMemo, useRef, useEffect } from 'react'
+import { Suspense, useMemo, useRef, useEffect, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { OrbitControls, Html, Line, useGLTF } from '@react-three/drei'
+import { OrbitControls, Html, useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js'
 
@@ -8,8 +8,8 @@ import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.j
 // tools/generate-human-glb.mjs: SDF + marching tetrahedra, single component,
 // neck/joints/hands/feet included). Particles are sampled from its surface —
 // no overlapping ovals. Drag rotates; tapping a marker flies the camera to it.
-const BODY_H = 4.3   // body + padding (mesh y ≈ -1.98..1.87)
-const BODY_W = 3.0   // body + side labels
+const BODY_H = 4.15  // mesh y ≈ -1.98..1.87 + a little padding
+const BODY_W = 2.1   // labels are a 2D overlay now, not in the 3D fit
 const CENTER_Y = -0.05
 
 function useFitDistance() {
@@ -17,31 +17,32 @@ function useFitDistance() {
   return useMemo(() => {
     const t = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)
     const aspect = size.width / Math.max(1, size.height)
-    return Math.max(BODY_H / 2 / t, BODY_W / 2 / (t * aspect)) * 1.04
+    return Math.max(BODY_H / 2 / t, BODY_W / 2 / (t * aspect)) * 1.12
   }, [size, camera])
 }
 
-function Rig({ focus, controls }) {
+function Rig({ focus, controls, reducedMotion }) {
   const { camera } = useThree()
   const fit = useFitDistance()
   const goal = useRef(null)
   useEffect(() => {
     goal.current = focus && !focus.whole
-      ? { pos: new THREE.Vector3(focus.pos[0] * 2.4, focus.pos[1] + .14, 2.05),
-          tgt: new THREE.Vector3(...focus.pos) }
+      ? { pos: new THREE.Vector3(focus.pos[0] * .8, CENTER_Y + (focus.pos[1] - CENTER_Y) * .3, fit * .86),
+          tgt: new THREE.Vector3(0, CENTER_Y + (focus.pos[1] - CENTER_Y) * .18, 0) }
       : { pos: new THREE.Vector3(0, CENTER_Y, fit), tgt: new THREE.Vector3(0, CENTER_Y, 0) }
   }, [focus, fit])
   useFrame(() => {
     if (!goal.current || !controls.current) return
-    camera.position.lerp(goal.current.pos, .065)
-    controls.current.target.lerp(goal.current.tgt, .085)
+    const k = reducedMotion ? 1 : .065
+    camera.position.lerp(goal.current.pos, k)
+    controls.current.target.lerp(goal.current.tgt, reducedMotion ? 1 : .085)
     controls.current.update()
     if (camera.position.distanceTo(goal.current.pos) < .02) goal.current = null
   })
   return null
 }
 
-function ParticleBody({ wholeMarker, wholeSelected }) {
+function ParticleBody({ wholeMarker, wholeSelected, reducedMotion }) {
   const { scene } = useGLTF('/human.glb')
   const aura = useRef()
   const { geo, mesh } = useMemo(() => {
@@ -65,7 +66,7 @@ function ParticleBody({ wholeMarker, wholeSelected }) {
   }, [scene])
   useFrame(({ clock }) => {
     if (aura.current) aura.current.opacity =
-      (wholeSelected ? .30 : .13) + .07 * Math.sin(clock.elapsedTime * 2.4)
+      (wholeSelected ? .30 : .13) + (reducedMotion ? 0 : .07 * Math.sin(clock.elapsedTime * 2.4))
   })
   return (
     <group>
@@ -89,19 +90,16 @@ function ParticleBody({ wholeMarker, wholeSelected }) {
   )
 }
 
-function Marker({ m, selected, onSelect }) {
+function Marker({ m, selected, onSelect, reducedMotion }) {
   const ref = useRef()
   useFrame(({ clock }) => {
     if (ref.current) {
-      const s = 1 + .25 * Math.sin(clock.elapsedTime * 3)
+      const s = reducedMotion ? 1 : 1 + .25 * Math.sin(clock.elapsedTime * 3)
       ref.current.scale.setScalar(selected ? s * 1.5 : s)
     }
   })
   return (
     <group>
-      {/* leader line from the anchored point out to its spaced-apart label */}
-      <Line points={[m.pos, m.labelPos]} color={m.color} lineWidth={1}
-        transparent opacity={.65} />
       {!m.whole && (
         <group position={m.pos}>
           <mesh ref={ref} onClick={(e) => { e.stopPropagation(); onSelect(m) }}>
@@ -120,36 +118,97 @@ function Marker({ m, selected, onSelect }) {
           <meshBasicMaterial color={m.color} transparent opacity={.9} side={THREE.DoubleSide} />
         </mesh>
       )}
-      <Html center distanceFactor={8} position={m.labelPos} zIndexRange={[20, 0]}>
-        <button onClick={() => onSelect(m)} aria-label={`${m.organ}: ${m.name}`}
-          style={{ background: selected ? m.color : 'rgba(10,22,48,.78)',
-            color: selected ? '#0A1630' : '#EAF4FF', border: `1px solid ${m.color}`,
-            borderRadius: 99, padding: '4px 12px', font: '600 12px Inter,sans-serif',
-            cursor: 'pointer', backdropFilter: 'blur(6px)', whiteSpace: 'nowrap' }}>
-          {m.organ}
-        </button>
-      </Html>
     </group>
   )
 }
 
-export default function Body3D({ markers, selected, onSelect }) {
+// Labels live in a fixed 2D overlay, one column per side, each label in its
+// own slot with a guaranteed minimum gap — so they can never overlap, even
+// while the body rotates underneath them.
+function layoutLabels(markers) {
+  const placed = []
+  for (const side of ['left', 'right']) {
+    const col = markers.filter((m) => (m.side || 'right') === side)
+      .map((m) => ({ m, top: 46 - m.pos[1] * 26 })) // near the organ's height
+      .sort((a, b) => a.top - b.top)
+    const GAP = 13, TOP = 4, BOTTOM = 92
+    col.forEach((x, i) => { x.top = Math.max(TOP, x.top, i ? col[i - 1].top + GAP : TOP) })
+    for (let i = col.length - 1; i >= 0; i--)
+      col[i].top = Math.min(BOTTOM - (col.length - 1 - i) * GAP, col[i].top)
+    col.forEach((x, i) => { x.top = Math.max(TOP, x.top, i ? col[i - 1].top + GAP : TOP) })
+    placed.push(...col)
+  }
+  return placed
+}
+
+// Projects each marker dot to screen % so an SVG line can connect every
+// label to its dot, tracking rotation.
+function Projector({ markers, onProject }) {
+  const { camera } = useThree()
+  const frame = useRef(0), last = useRef('')
+  useFrame(() => {
+    if (++frame.current % 3) return
+    const out = {}
+    for (const m of markers) {
+      const v = new THREE.Vector3(...m.pos).project(camera)
+      out[m.id] = { x: (v.x * .5 + .5) * 100, y: (-v.y * .5 + .5) * 100, behind: v.z > 1 }
+    }
+    const key = JSON.stringify(Object.values(out).map((o) => [Math.round(o.x), Math.round(o.y), o.behind]))
+    if (key !== last.current) { last.current = key; onProject(out) }
+  })
+  return null
+}
+
+export default function Body3D({ markers = [], selected = null, focus = null, onSelect = () => {}, reducedMotion = false, loadingLabel = "Loading…", autoRotate = false }) {
   const controls = useRef()
   const whole = markers.find((m) => m.whole)
+  const labels = layoutLabels(markers)
+  const [dots, setDots] = useState({})
   return (
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
     <Canvas camera={{ position: [0, CENTER_Y, 6.4], fov: 40 }} dpr={[1, 2]}
       gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}
       onPointerMissed={() => onSelect(null)}>
-      <Suspense fallback={<Html center><span style={{ color: '#9db8d8', font: '14px Inter' }}>Body load ho raha hai…</span></Html>}>
-        <ParticleBody wholeMarker={whole} wholeSelected={selected?.id === whole?.id} />
+      <Suspense fallback={<Html center><span style={{ color: '#9db8d8', font: '14px Inter' }}>{loadingLabel}</span></Html>}>
+        <ParticleBody wholeMarker={whole} wholeSelected={selected?.id === whole?.id} reducedMotion={reducedMotion} />
       </Suspense>
       {markers.map((m) => (
-        <Marker key={m.id} m={m} selected={selected?.id === m.id} onSelect={onSelect} />
+        <Marker key={m.id} m={m} selected={selected?.id === m.id} onSelect={onSelect} reducedMotion={reducedMotion} />
       ))}
-      <OrbitControls ref={controls} enablePan={false} enableDamping dampingFactor={.08}
+      <OrbitControls ref={controls} enablePan={false} enableDamping={!reducedMotion} dampingFactor={.08}
+        autoRotate={autoRotate && !reducedMotion} autoRotateSpeed={1.2}
         minDistance={1.3} maxDistance={9} rotateSpeed={.7} target={[0, CENTER_Y, 0]} />
-      <Rig focus={selected} controls={controls} />
+      <Rig focus={focus} controls={controls} reducedMotion={reducedMotion} />
+      <Projector markers={markers} onProject={setDots} />
     </Canvas>
+    <svg aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 4, pointerEvents: 'none' }}
+      viewBox="0 0 100 100" preserveAspectRatio="none">
+      {labels.map(({ m, top }) => {
+        const d = dots[m.id]
+        if (!d || d.behind || d.x < 0 || d.x > 100 || d.y < 0 || d.y > 100) return null
+        const lx = m.side === 'left' ? 17 : 83
+        return (<g key={m.id}>
+          <line x1={lx} y1={top} x2={d.x} y2={d.y} stroke={m.color} strokeWidth=".35"
+            strokeDasharray="1.2 1" opacity=".75" vectorEffect="non-scaling-stroke" />
+          <circle cx={d.x} cy={d.y} r=".8" fill={m.color} />
+        </g>)
+      })}
+    </svg>
+    {labels.map(({ m, top }) => (
+      <button key={m.id} onClick={() => onSelect(m)}
+        aria-label={`${m.organ}: ${m.name}`}
+        aria-pressed={selected?.id === m.id}
+        style={{ position: 'absolute', top: `${top}%`,
+          [m.side === 'left' ? 'left' : 'right']: 8,
+          transform: 'translateY(-50%)', zIndex: 5,
+          background: selected?.id === m.id ? m.color : 'rgba(10,22,48,.82)',
+          color: selected?.id === m.id ? '#0A1630' : '#EAF4FF',
+          border: `1px solid ${m.color}`, borderRadius: 99,
+          padding: '4px 12px', font: '600 12px Inter,sans-serif',
+          cursor: 'pointer', backdropFilter: 'blur(6px)', whiteSpace: 'nowrap' }}>
+        {m.organ}{m.count > 1 ? ` · ${m.count}` : ''}
+      </button>))}
+    </div>
   )
 }
 useGLTF.preload('/human.glb')
