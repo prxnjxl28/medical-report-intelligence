@@ -1,6 +1,6 @@
 import { Suspense, useMemo, useRef, useEffect } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { OrbitControls, Html, Line, useGLTF } from '@react-three/drei'
+import { OrbitControls, Html, useGLTF } from '@react-three/drei'
 import * as THREE from 'three'
 import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js'
 
@@ -8,8 +8,8 @@ import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.j
 // tools/generate-human-glb.mjs: SDF + marching tetrahedra, single component,
 // neck/joints/hands/feet included). Particles are sampled from its surface —
 // no overlapping ovals. Drag rotates; tapping a marker flies the camera to it.
-const BODY_H = 4.3   // body + padding (mesh y ≈ -1.98..1.87)
-const BODY_W = 3.0   // body + side labels
+const BODY_H = 3.98  // mesh y ≈ -1.98..1.87 + a little padding
+const BODY_W = 2.1   // labels are a 2D overlay now, not in the 3D fit
 const CENTER_Y = -0.05
 
 function useFitDistance() {
@@ -100,9 +100,6 @@ function Marker({ m, selected, onSelect, reducedMotion }) {
   })
   return (
     <group>
-      {/* leader line from the anchored point out to its spaced-apart label */}
-      <Line points={[m.pos, m.labelPos]} color={m.color} lineWidth={1}
-        transparent opacity={.65} />
       {!m.whole && (
         <group position={m.pos}>
           <mesh ref={ref} onClick={(e) => { e.stopPropagation(); onSelect(m) }}>
@@ -121,23 +118,35 @@ function Marker({ m, selected, onSelect, reducedMotion }) {
           <meshBasicMaterial color={m.color} transparent opacity={.9} side={THREE.DoubleSide} />
         </mesh>
       )}
-      {m.label !== false && (<Html center distanceFactor={8} position={m.labelPos} zIndexRange={[20, 0]}>
-        <button onClick={() => onSelect(m)} aria-label={`${m.organ}: ${m.name}`}
-          style={{ background: selected ? m.color : 'rgba(10,22,48,.78)',
-            color: selected ? '#0A1630' : '#EAF4FF', border: `1px solid ${m.color}`,
-            borderRadius: 99, padding: '4px 12px', font: '600 12px Inter,sans-serif',
-            cursor: 'pointer', backdropFilter: 'blur(6px)', whiteSpace: 'nowrap' }}>
-          {m.organ}
-        </button>
-      </Html>)}
     </group>
   )
+}
+
+// Labels live in a fixed 2D overlay, one column per side, each label in its
+// own slot with a guaranteed minimum gap — so they can never overlap, even
+// while the body rotates underneath them.
+function layoutLabels(markers) {
+  const placed = []
+  for (const side of ['left', 'right']) {
+    const col = markers.filter((m) => (m.side || 'right') === side)
+      .map((m) => ({ m, top: 46 - m.pos[1] * 26 })) // near the organ's height
+      .sort((a, b) => a.top - b.top)
+    const GAP = 13, TOP = 4, BOTTOM = 92
+    col.forEach((x, i) => { x.top = Math.max(TOP, x.top, i ? col[i - 1].top + GAP : TOP) })
+    for (let i = col.length - 1; i >= 0; i--)
+      col[i].top = Math.min(BOTTOM - (col.length - 1 - i) * GAP, col[i].top)
+    col.forEach((x, i) => { x.top = Math.max(TOP, x.top, i ? col[i - 1].top + GAP : TOP) })
+    placed.push(...col)
+  }
+  return placed
 }
 
 export default function Body3D({ markers = [], selected = null, onSelect = () => {}, reducedMotion = false, loadingLabel = "Loading…", autoRotate = false }) {
   const controls = useRef()
   const whole = markers.find((m) => m.whole)
+  const labels = layoutLabels(markers)
   return (
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
     <Canvas camera={{ position: [0, CENTER_Y, 6.4], fov: 40 }} dpr={[1, 2]}
       gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}
       onPointerMissed={() => onSelect(null)}>
@@ -152,6 +161,21 @@ export default function Body3D({ markers = [], selected = null, onSelect = () =>
         minDistance={1.3} maxDistance={9} rotateSpeed={.7} target={[0, CENTER_Y, 0]} />
       <Rig focus={selected} controls={controls} reducedMotion={reducedMotion} />
     </Canvas>
+    {labels.map(({ m, top }) => (
+      <button key={m.id} onClick={() => onSelect(m)}
+        aria-label={`${m.organ}: ${m.name}`}
+        aria-pressed={selected?.id === m.id}
+        style={{ position: 'absolute', top: `${top}%`,
+          [m.side === 'left' ? 'left' : 'right']: 8,
+          transform: 'translateY(-50%)', zIndex: 5,
+          background: selected?.id === m.id ? m.color : 'rgba(10,22,48,.82)',
+          color: selected?.id === m.id ? '#0A1630' : '#EAF4FF',
+          border: `1px solid ${m.color}`, borderRadius: 99,
+          padding: '4px 12px', font: '600 12px Inter,sans-serif',
+          cursor: 'pointer', backdropFilter: 'blur(6px)', whiteSpace: 'nowrap' }}>
+        {m.organ}{m.count > 1 ? ` · ${m.count}` : ''}
+      </button>))}
+    </div>
   )
 }
 useGLTF.preload('/human.glb')

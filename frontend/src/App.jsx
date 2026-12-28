@@ -169,22 +169,31 @@ export default function App() {
     setSavedExists(false)
     setMsg(t('privacy.deleted'))
   }
+  // One dot per organ (not one per test): colour = worst severity in the
+  // organ, label carries the test count, tapping lists that organ's tests.
   const markers = useMemo(() => {
     if (!result) return []
-    const seen = {}
-    return result.cards.map((c) => {
-      const organ = organFor(c), base = ORGANS[organ]
-      const n = seen[organ] = (seen[organ] || 0) + 1
-      const jitter = [(n - 1) % 3 - 1, Math.floor((n - 1) / 3) % 3 - 1]
-      return { id: c.id, organ: t(`markers.${organ}`), whole: !!base.whole,
-        pos: [base.pos[0] + jitter[0] * .09, base.pos[1] + jitter[1] * .09, base.pos[2]],
-        labelPos: base.labelPos, label: c.id === selectedId || base.whole,
-        name: c.name, value: c.value, unit: c.unit, status: c.severity,
-        color: STATUS[c.severity] || '#EAF4FF' }
+    const order = { critical: 0, attention: 1, borderline: 2, normal: 3 }
+    const groups = new Map()
+    for (const c of result.cards) {
+      const organ = organFor(c)
+      if (!groups.has(organ)) groups.set(organ, [])
+      groups.get(organ).push(c)
+    }
+    return [...groups.entries()].map(([organ, cards]) => {
+      const base = ORGANS[organ]
+      const worst = [...cards].sort((a, b) => order[a.severity] - order[b.severity])[0]
+      return { id: organ, organ: t(`markers.${organ}`), whole: !!base.whole,
+        pos: base.pos, side: base.labelPos[0] < 0 ? 'left' : 'right',
+        count: cards.length, cardIds: cards.map((c) => c.id),
+        name: cards.map((c) => c.name).join(', '),
+        color: STATUS[worst.severity] || '#EAF4FF' }
     })
-  }, [result, selectedId, t])
+  }, [result, t])
   const selCard = result?.cards.find((c) => c.id === selectedId) || result?.cards[0]
-  const selMarker = markers.find((m) => m.id === selCard?.id) || null
+  const selMarker = selCard ? markers.find((m) => m.id === organFor(selCard)) || null : null
+  const organCards = selCard && result
+    ? result.cards.filter((c) => organFor(c) === organFor(selCard)) : []
 
   const rangeBar = (c) => {
     const span = (c.ref_high ?? c.value) - (c.ref_low ?? 0) || 1
@@ -198,10 +207,18 @@ export default function App() {
           <div className="range-band" style={{ left: pct(c.ref_low ?? dMin), width: `calc(${pct(c.ref_high ?? dMax)} - ${pct(c.ref_low ?? dMin)})` }} />
           <div className="range-marker" style={{ left: pct(c.value), background: STATUS[c.severity], boxShadow: `0 0 12px ${STATUS[c.severity]}` }} />
         </div>
-        <div className="range-labels"><span>{c.ref_low ?? '—'}</span>
-          <span>{t('results.normalRange', { low: c.ref_low ?? '—', high: c.ref_high ?? '—', unit: c.unit })}
-            {c.range_profile ? ` (${c.range_profile === 'printed' ? t('results.printedRange') : t('results.rangeProfile', { profile: c.range_profile })})` : ''}</span>
-          <span>{c.ref_high ?? '—'}</span></div>
+        {/* Edge numbers sit exactly at the ends of the green normal band,
+            not at the ends of the whole bar. */}
+        <div className="range-labels">
+          {c.ref_low != null && (
+            <span className="range-edge" style={{ left: pct(c.ref_low) }}>{c.ref_low}</span>)}
+          {c.ref_high != null && (
+            <span className="range-edge" style={{ left: pct(c.ref_high) }}>{c.ref_high}</span>)}
+        </div>
+        <div className="range-caption"><small>
+          {t('results.normalRange', { low: c.ref_low ?? '—', high: c.ref_high ?? '—', unit: c.unit })}
+          {c.range_profile ? ` (${c.range_profile === 'printed' ? t('results.printedRange') : t('results.rangeProfile', { profile: c.range_profile })})` : ''}
+        </small></div>
       </div>)
   }
   const cardDetail = (c) => (
@@ -407,7 +424,7 @@ export default function App() {
             <div className="hero-canvas">
               <Body3D markers={markers} selected={selMarker} reducedMotion={reducedMotion}
                 loadingLabel={t('app.bodyLoading')}
-                onSelect={(m) => { if (m) { setSelectedId(m.id); setSheetH((h) => Math.max(h, 300)) } }} />
+                onSelect={(m) => { if (m) { setSelectedId(m.cardIds[0]); setSheetH((h) => Math.max(h, 300)) } }} />
             </div>
             <div className="sheet" style={{ height: sheetH }}>
               <div className="sheet-handle" role="slider" aria-label={t('results.dragSheet')}
@@ -423,11 +440,14 @@ export default function App() {
                   {selCard.value}<small> {selCard.unit}</small></div></div>
               <small>{trend(selCard)}</small>
               {rangeBar(selCard)}
+              {organCards.length > 1 && (
+                <div className="organ-tests" aria-label={t(`markers.${organFor(selCard)}`)}>
+                  {organCards.map((c) => (
+                    <button key={c.id} className="ghost" style={{ borderColor: STATUS[c.severity] }}
+                      aria-pressed={c.id === selCard.id} onClick={() => setSelectedId(c.id)}>
+                      {c.name}: {c.value} {c.unit} · {statusLabel(c)}</button>))}
+                </div>)}
               {cardDetail(selCard)}
-              <div className="row">{result.cards.map((c) => (
-                <button key={c.id} className="ghost" style={{ borderColor: STATUS[c.severity] }}
-                  aria-pressed={c.id === selCard.id} onClick={() => setSelectedId(c.id)}>
-                  {c.name}: {statusLabel(c)}</button>))}</div>
             </div>
           </section>)}
 
