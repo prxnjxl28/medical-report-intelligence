@@ -58,7 +58,19 @@ _ALIASES = sorted(((a, pid) for pid, p in PARAMS.items() for a in p["aliases"]),
 _PATTERNS = [(pid, re.compile(r"(?<![a-z])" + re.escape(a) + r"s?(?![a-z])", re.I))
              for a, pid in _ALIASES]
 # Numbers may use Western (12,500 / 150,000) or Indian (1,50,000) grouping.
-_NUM = re.compile(r"(?<![\d.,])[-+]?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?(?!\d)")
+# A digit glued to a letter or backslash is part of a name/escape, never a
+# result: "FT3" must not yield TSH=3, "\052" must not yield 52.
+_NUM = re.compile(r"(?<![\d.,A-Za-z\\])[-+]?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?(?!\d)")
+
+_PDF_OCTAL = re.compile(r"\\([0-7]{1,3})")
+
+def _clean_pdf_escapes(text):
+    """Decode literal PDF escapes that survived extraction/paste
+    (\\050='(', \\051=')', \\052='*', \\054=',', \\055='-', \\056='.')
+    so their digits can never be read as lab values. Defence in depth:
+    extract.py already decodes these in PDF literal strings."""
+    text = _PDF_OCTAL.sub(lambda m: chr(int(m.group(1), 8) & 0xFF), text)
+    return text.replace("\\(", "(").replace("\\)", ")")
 _NEGATIVE_OK = {"base_excess", "dexa_tscore"}
 
 def _norm_unit(u):
@@ -102,6 +114,17 @@ _UNIT_FACTOR = {
     ("min", "minutes"): 1, ("min", "mins"): 1, ("min", "hr"): 60,
     ("mg/day", "g/day"): 1000, ("mg/g", "ug/mg"): 1,
     ("copies/ml", "copies/l"): 0.001,
+    # SI count units printed by many labs: 169 x10^9/L platelets is
+    # 1.69 lakh/uL; 4.92 x10^12/L RBC is 4.92 million/uL.
+    ("lakh/ul", "10^9/l"): 0.01, ("lakh/ul", "10^12/l"): 10,
+    ("million/ul", "10^12/l"): 1, ("million/ul", "10^9/l"): 0.001,
+    ("/ul", "10^9/l"): 1000, ("cells/ul", "10^9/l"): 1000,
+    ("/ul", "10^3/ul"): 1000, ("cells/ul", "10^3/ul"): 1000,
+    ("lakh/ul", "10^3/ul"): 0.01, ("million/ul", "10^6/ul"): 1,
+    # pdftotext flattens the superscript: 10^9/L -> "109/L".
+    ("lakh/ul", "109/l"): 0.01, ("lakh/ul", "1012/l"): 10,
+    ("million/ul", "1012/l"): 1, ("million/ul", "109/l"): 0.001,
+    ("/ul", "109/l"): 1000, ("cells/ul", "109/l"): 1000,
 }
 # "Thousands per microlitre" spellings used by many labs.
 for _u in ("thou/ul", "thou/cumm", "thou/mm3", "k/ul", "k/cumm", "k/mm3",
@@ -179,7 +202,8 @@ _KNOWN_UNITS = ({_norm_unit(p["unit"]) for p in PARAMS.values()}
 _WORD_MULT = {"thousand": 1e3, "lakh": 1e5, "lakhs": 1e5, "lac": 1e5,
               "million": 1e6, "crore": 1e7}
 _UNIT_RE = re.compile(
-    r"^\s*(/[A-Za-z0-9µμ%°²³]+(?:\s+[A-Za-z]+)?"
+    r"^\s*(10\^\d{1,2}\s*/\s*[A-Za-zµμ]+"
+    r"|/[A-Za-z0-9µμ%°²³]+(?:\s+[A-Za-z]+)?"
     r"|[A-Za-zµμ%°][A-Za-z0-9µμ%°²³]*(?:\s*/\s*[A-Za-z0-9µμ%°²³.]+){0,2})")
 
 def _read_value(pid, rest):
@@ -228,8 +252,10 @@ def _read_value(pid, rest):
     # Scale: "12.5 x10^3/µL", "4.5 ×10⁶/L", "1.5 lakh", "150 thousand".
     exp = re.match(r"\s*(?:x|×|\*)?\s*10\s*(?:\^|[-−])?\s*([0-9⁰¹²³⁴⁵⁶⁷⁸⁹])",
                    tail, re.I)
+    # "x10^9/L" is a scale; bare "10^9/L" is the unit itself (handled
+    # by _UNIT_FACTOR below), not a multiplier on the printed value.
     if exp and ("x" in tail[:exp.end()].lower() or "×" in tail[:exp.end()]
-                or "*" in tail[:exp.end()] or "^" in tail[:exp.end()]):
+                or "*" in tail[:exp.end()]):
         digit = exp.group(1).translate(str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789"))
         value *= 10 ** int(digit); tail = tail[exp.end():]
     else:
@@ -240,11 +266,27 @@ def _read_value(pid, rest):
             tail = tail[word.end():]
     unit_m = _UNIT_RE.match(tail)
     unit = _norm_unit(unit_m.group(1)) if unit_m else ""
+    if unit not in _KNOWN_UNITS:
+        # Column layout: "169   150 - 410   109/L" — the unit sits
+        # after the printed range, not right after the value.
+        si = re.search(r"\b(10\^\d{1,2}/[A-Za-zµμ]+|10(?:9|12)/L)\b", tail)
+        if si:
+            unit = _norm_unit(si.group(1))
     if not unit or unit == expected or unit.startswith(expected + "/"):
         return round(value, 6)
     factor = _PID_FACTOR.get((pid, unit), _UNIT_FACTOR.get((expected, unit)))
     if factor is not None:
-        return round(value * factor, 6)
+        converted = value * factor
+        if unit.startswith("10^") or unit in ("109/l", "1012/l"):
+            # Some labs print a plain count (WBC 5700) beside a 10^9/L
+            # unit. If the raw value already sits in the KB range and
+            # the converted one is wildly outside it, keep the raw.
+            lo, hi, _p = get_range(pid)
+            if lo is not None and hi is not None \
+                    and lo * 0.2 <= value <= hi * 5 \
+                    and not (lo * 0.05 <= converted <= hi * 20):
+                return round(value, 6)
+        return round(converted, 6)
     if pid == "hba1c" and unit == "mmol/mol":
         return round(0.09148 * value + 2.152, 6)
     if pid == "temp" and unit == "c":
@@ -253,10 +295,46 @@ def _read_value(pid, rest):
         return None  # real unit, no known conversion: skip, don't guess
     return round(value, 6)  # flag/note word after the value (Low, High, Hour, ...)
 
+_BARE_NUM = re.compile(r"^[-+]?\d[\d,]*(?:\.\d+)?$")
+_RANGE_LINE = re.compile(
+    r"^[-+]?\d[\d,]*(?:\.\d+)?\s*(?:-|–|—|to)\s*[-+]?\d[\d,]*(?:\.\d+)?$",
+    re.I)
+
+def _lookahead_value(pid, lines, i):
+    """Column-layout PDFs (pure-Python extraction, no pdftotext) put
+    name / value / range / unit on separate lines:
+        Haemoglobin | 13.8 | 13-17 | g/dL
+        Platelet Count (PLT) | 169 | 150 - 410 | 10 | 9 | /L
+    If the line after the name is a bare number, take it as the value
+    and the following unit line (skipping the printed range) as unit.
+    Returns (value, last_line_index_used) or (None, i)."""
+    if i + 1 >= len(lines) or not _BARE_NUM.match(lines[i + 1]):
+        return None, i
+    unit, last = "", i + 1
+    j = i + 2
+    while j < min(i + 7, len(lines)):
+        ln = lines[j]
+        if _RANGE_LINE.match(ln):
+            j += 1
+            continue
+        if ln == "10" and j + 2 < len(lines) \
+                and re.fullmatch(r"\d{1,2}", lines[j + 1]) \
+                and lines[j + 2].startswith("/"):
+            unit, last = f"10^{lines[j + 1]}{lines[j + 2]}", j + 2
+            break
+        unit_m = _UNIT_RE.match(ln)
+        if unit_m and _norm_unit(unit_m.group(1)) in _KNOWN_UNITS:
+            unit, last = unit_m.group(1), j
+        break
+    value = _read_value(pid, f" {lines[i + 1]} {unit}")
+    return value, (last if value is not None else i)
+
+
 def parse_report_details(text):
     """Extract {param_id: value} from pasted/OCR'd report text.
     User must confirm values before trusting (OCR can err)."""
     found, sources, used_lines = {}, {}, set()
+    text = _clean_pdf_escapes(text)
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     for pid, pat in _PATTERNS:
         if pid in found:
@@ -269,6 +347,13 @@ def parse_report_details(text):
                 continue
             value = _read_value(pid, ln[m.end():])
             used_lines.add(i)  # this line belongs to this param either way
+            if value is None:
+                value, last = _lookahead_value(pid, lines, i)
+                if value is not None:
+                    used_lines.update(range(i, last + 1))
+                    found[pid] = value
+                    sources[pid] = " ".join(lines[i:last + 1])
+                    break
             if value is not None:
                 found[pid] = value; sources[pid] = ln; break
             # rejected (range/bracket/unit): keep looking on later lines
