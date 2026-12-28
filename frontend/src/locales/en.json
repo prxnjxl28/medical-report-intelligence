@@ -75,6 +75,7 @@
   },
   "profile": {
     "age": "Age (years)",
+    "ageError": "Please enter an age between 0 and 120 years, or leave it blank.",
     "chooseSex": "Choose sex",
     "female": "Female",
     "help": "Normal ranges can differ by age, sex and pregnancy — for example haemoglobin and creatinine. A range printed on your report still takes priority.",
