@@ -237,6 +237,9 @@ export default function App() {
         <ul>{c.possible_reasons.map((x, i) => <li key={i}>{x}</li>)}</ul></>)}
       {c.severity !== 'normal' && c.control?.length > 0 && (<><b>{t('results.nextSteps')}</b>
         <ul>{c.control.map((x, i) => <li key={i}>{x}</li>)}</ul></>)}
+      {c.rag?.text && (<><b>{t('results.ragTitle')}</b>
+        <p>{c.rag.text}</p>
+        <small>{t('results.ragSources')}: {c.rag.citations.map(x => `[${x.n}] ${x.title}`).join(' · ')}</small></>)}
       <b>{t('results.sourceLine')}</b>
       <p><small>{sources[c.id] || t('results.noSource')}</small></p>
     </div>)
