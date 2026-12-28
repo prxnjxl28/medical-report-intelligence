@@ -115,7 +115,9 @@
     "unchanged": "unchanged",
     "urgent": "Critical: {{names}}. Please contact a doctor or emergency service now.",
     "wholeBody": "Whole body",
-    "wholeBodyHelp": "This marker reflects the whole body, so it has no single spot on the body."
+    "wholeBodyHelp": "This marker reflects the whole body, so it has no single spot on the body.",
+    "ragTitle": "Explanation from our knowledge base",
+    "ragSources": "Sources"
   },
   "safety": {
     "body": "This is an educational tool, not a diagnosis. It lists possible reasons only — please confirm with a doctor. If a value is critical, contact a doctor or emergency service now. Never change a medicine or dose on your own.",
