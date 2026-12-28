@@ -68,6 +68,8 @@ export default function App() {
   const [rxMsg, setRxMsg] = useState('')
   const [rxResult, setRxResult] = useState(null)
   const [busy, setBusy] = useState('')
+  const ageNum = age === '' ? null : Number(age)
+  const ageInvalid = ageNum !== null && (!Number.isFinite(ageNum) || ageNum < 0 || ageNum > 120)
   const [consent, setConsent] = useState(false)
   const [rxConsent, setRxConsent] = useState(false)
   const [savedExists, setSavedExists] = useState(
@@ -122,10 +124,10 @@ export default function App() {
   }
   // Analysis runs ONLY from the confirm step, after the user checks values.
   async function analyse() {
+    if (ageInvalid) return setMsg(t('profile.ageError'))
     setBusy('analyze')
     try {
-      const a = parseFloat(age)
-      const r = await api.analyze(values, isNaN(a) ? null : a, sex || null, pregnant)
+      const r = await api.analyze(values, ageNum, sex || null, pregnant)
       setResult(r); setSelectedId(r.cards[0]?.id || null); setStep(4)
     } catch { setMsg(t('add.apiError')) } finally { setBusy('') }
   }
@@ -369,7 +371,8 @@ export default function App() {
         <section className="card">
           <div className="row">
             <label>{t('profile.age')}<br />
-              <input type="number" min="0" max="120" value={age}
+              <input type="number" min="0" max="120" step="1" value={age}
+                aria-invalid={ageInvalid} aria-describedby={ageInvalid ? 'age-error' : undefined}
                 onChange={(e) => setAge(e.target.value)} /></label>
             <label>{t('profile.sex')}<br />
               <select value={sex} onChange={(e) => setSex(e.target.value)}>
@@ -380,8 +383,9 @@ export default function App() {
             <label className="check"><input type="checkbox" checked={pregnant}
               onChange={(e) => setPregnant(e.target.checked)} /> {t('profile.pregnant')}</label>
           </div>
+          {ageInvalid && <p id="age-error" role="alert"><small>{t('profile.ageError')}</small></p>}
         </section>
-        <button className="primary" onClick={() => setStep(3)}>{t('app.continue')}</button>
+        <button className="primary" disabled={ageInvalid} onClick={() => setStep(3)}>{t('app.continue')}</button>
         {safety}
       </>)}
 
