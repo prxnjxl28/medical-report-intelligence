@@ -21,7 +21,7 @@ cd frontend && npm run build
 
 In production, FastAPI serves the built frontend from `frontend/dist`. The zero-dependency server described below serves the same build when it is present.
 
-The React interface (`frontend/src/App.jsx`) supports report upload, pasted text, demo data, and manual entry; age, sex, and pregnancy inputs; result cards, overview counts, urgent alerts, and saved trends; and prescription explanation from text or a photo. Safety disclaimers appear at the top and bottom of the interface. The original single-file interface is preserved as `frontend/legacy.html` and is served by `server.py` when no frontend build is available.
+The React interface (`frontend/src/App.jsx`) opens with two choices — **Understand a report** and **Explain a prescription**. The report flow is one step per screen: add a report (upload, paste, demo, or manual entry), age and sex (with pregnancy), confirm every value against its source line from the report, then results. Analysis never runs before the user confirms. Results show a rotatable 3D particle body with status markers (whole-body markers such as CRP glow across the whole body, with no organ spot), a draggable bottom sheet with value, unit, range bar, possible reasons, next steps and the source line, plus a plain list view, overview counts, urgent alerts, and saved trends. All user-facing text is plain English, held in `frontend/src/locales/en.json` and rendered through i18next/react-i18next (`frontend/src/i18n.js`); backend messages, errors, and analysis output are English too. The single-file fallback interface is preserved as `frontend/legacy.html` and is served by `server.py` when no frontend build is available.
 
 The FastAPI wrapper (`backend/app.py`) adds `GET /api/health` and otherwise preserves the endpoints, response shapes, and status codes of `server.py`. CORS is enabled only for the Vite development server.
 
@@ -70,9 +70,36 @@ The hero section renders a particle human figure with React Three Fiber, sampled
 
 Dragging rotates the figure. Tapping the Blood or Pancreas marker flies the camera to that region and opens a draggable bottom sheet showing the value, unit, a range bar with the normal band highlighted, and a one-line explanation. CRP is shown as a whole-body marker — the entire figure glows in its status colour — because inflammation is not localised to one spot.
 
+## Privacy and Technical Safety
+
+- **Consent before upload:** both upload flows require ticking a consent box;
+  the API rejects uploads without `consent=true` (HTTP 403).
+- **Files deleted after reading:** uploads are processed in memory or a
+  temporary directory that is removed as soon as reading finishes. Nothing
+  is stored on the server (`file_deleted: true, stored: false` in responses),
+  and the browser clears the chosen file after each upload.
+- **No report text in logs:** neither server logs request bodies or report /
+  prescription text; error responses are generic and never echo input.
+  For FastAPI, run uvicorn with `--no-access-log` to also drop request paths.
+- **Delete saved data:** trend data lives only in the browser's localStorage;
+  "Delete saved data" on the home and results screens removes it.
+- **File limits:** 10 MB maximum; type is checked by magic bytes (PDF, PNG,
+  JPG, WebP, GIF, BMP, TIFF, HEIC) — renamed files are rejected. Pasted text
+  is capped at 200,000 characters.
+- **Rate limiting:** per-IP sliding window — 10 uploads/minute and
+  60 API requests/minute by default (`MRI_RATE_UPLOAD` / `MRI_RATE_API`
+  env vars), returning HTTP 429 with `Retry-After`.
+- **Clear OCR failures:** responses carry a `code` (`ocr_unavailable`,
+  `ocr_failed`, `no_text_found`, `unsupported_type`, `file_too_large`,
+  `consent_required`, `rate_limited`) and a plain-English message telling
+  the user what to do next (clearer photo, paste text, or enter values).
+
 ## Roadmap
 
 1. OCR accuracy testing on real-world photos (poor lighting, tilted reports) and handwritten prescriptions.
 2. PostgreSQL storage, user accounts, and report history charts.
 3. Hindi voice explanations and a dedicated flow for qualitative tests (for example HIV, HBsAg, and dengue rapid-card results).
 4. Extraction accuracy testing against synthetic datasets.
+
+## ML extraction model
+Trained Multinomial Naive Bayes line classifier (`ml/train.py`, dataset `ml/dataset.csv`, metrics `ml/metrics.json`, model `backend/ml_model.json`) labels report/prescription lines lab_result / medicine / other for extraction routing. Synthetic KB-generated data (8,835 rows), held-out accuracy in metrics.json. It does not diagnose, interpret values, or recommend medicines/doses; the rule engine and user confirmation stay authoritative. Real-world accuracy needs consented real reports.
