@@ -130,7 +130,7 @@ class H(BaseHTTPRequestHandler):
                 finally:
                     del data  # memory/temp only — deleted after reading
                 result.update(parse_report_details(result["text"]) if result.get("text")
-                              else {"values": {}, "sources": {}})
+                              else {"values": {}, "sources": {}, "ranges": {}})
                 return self._json(result, 200 if result["ok"] or result.get("warning") else 400)
             body = json.loads(raw or b"{}")
             if len(body.get("text") or "") > MAX_TEXT_CHARS:

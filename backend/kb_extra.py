@@ -3,15 +3,15 @@ Adult ranges commonly used in Indian labs; printed lab range always wins.
 Qualitative tests (HIV/HBsAg etc.) deliberately excluded — numeric only."""
 EXTRA_P = [
 # ---- CBC extended ----
-("anc","Absolute Neutrophil Count","CBC","/µL",2000,7000,500,None,["absolute neutrophil count","anc"],
+("anc","Absolute Neutrophil Count","CBC","/µL",2000,7000,500,None,["absolute neutrophils count","absolute neutrophil count","anc"],
  "The actual count of cells that fight bacterial infection.",
  ["Viral infection, some medicines, bone marrow problems"],["Bacterial infection, stress, steroids"],
  ["Below 500 + fever = doctor immediately — infection risk is high"]),
-("alc","Absolute Lymphocyte Count","CBC","/µL",1000,3000,500,None,["absolute lymphocyte count","alc"],
+("alc","Absolute Lymphocyte Count","CBC","/µL",1000,3000,500,None,["absolute lymphocytes count","absolute lymphocyte count","alc"],
  "The actual count of cells that fight viral infection.",
  ["Stress, steroids, low immunity"],["Viral infection"],
  ["Look at it with WBC; if low for a long time, see a doctor"]),
-("aec","Absolute Eosinophil Count","CBC","/µL",40,440,None,1500,["absolute eosinophil count","aec"],
+("aec","Absolute Eosinophil Count","CBC","/µL",40,440,None,1500,["absolute eosinophils count","absolute eosinophil count","aec"],
  "The actual count of allergy/parasite cells.",
  ["—"],["Allergy, asthma, intestinal worms, medicine reaction"],
  ["Tell the doctor along with allergy/asthma symptoms"]),
@@ -278,11 +278,11 @@ EXTRA_P = [
  ["Too little in food/soil"],["Excess supplement — hair/nail problems"],
  ["Do not take supplements without testing"]),
 # ---- Urine ----
-("urine_ph","Urine pH","Urine","pH",4.5,8.0,None,None,["urine ph","ph urine"],
+("urine_ph","Urine pH","Urine","pH",4.5,8.0,None,None,["reaction (ph)","reaction ph","urine ph","ph urine"],
  "How acidic/alkaline the urine is; it changes with food.",
  ["High-protein diet, diarrhea"],["Vegetarian diet, UTI, kidney stone workup"],
  ["If you have stones, the doctor will advise on food/water"]),
-("urine_sg","Urine Specific Gravity","Urine","ratio",1.005,1.030,None,None,["specific gravity urine","urine specific gravity"],
+("urine_sg","Urine Specific Gravity","Urine","ratio",1.005,1.030,None,None,["specific gravity urine","urine specific gravity","specific gravity"],
  "How concentrated the urine is — it shows hydration status.",
  ["Drank a lot of water, reduced kidney concentration"],["Too little water/dehydration, high sugar"],
  ["Drink enough water; if repeatedly unusual, see a doctor"]),
