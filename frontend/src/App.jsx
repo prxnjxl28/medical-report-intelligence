@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, validateFile } from './api.js'
-import { isImageFile, recognizePhoto } from './ocr.js'
+import { isImageFile, recognizePhoto, recognizeHandwriting } from './ocr.js'
 import Body3D from './Body3D.jsx'
 
 const DEMO = `Hemoglobin 10.2 g/dL
@@ -70,6 +70,9 @@ export default function App() {
   const [rxText, setRxText] = useState('')
   const [rxMsg, setRxMsg] = useState('')
   const [rxResult, setRxResult] = useState(null)
+  const [rxHandwriting, setRxHandwriting] = useState(true) // doctor handwriting mode
+  const [rxSuggestions, setRxSuggestions] = useState([]) // confirm-first name recovery
+  const [rxLowWords, setRxLowWords] = useState([]) // OCR words read with low confidence
   const [busy, setBusy] = useState('')
   const [ocrPct, setOcrPct] = useState(null) // on-device photo OCR progress
   const ageNum = age === '' ? null : Number(age)
@@ -168,10 +171,16 @@ export default function App() {
       if (isImageFile(f)) {
         try {
           setOcrPct(0)
-          const ocrText = await recognizePhoto(f, (p) => setOcrPct(Math.round(p * 100)))
+          // Handwriting mode: multi-pass OCR, best-confidence pass wins.
+          // Either way the text is shown for checking and nothing is
+          // explained until the user confirms names and taps Explain.
+          const read = rxHandwriting
+            ? await recognizeHandwriting(f, (p) => setOcrPct(Math.round(p * 100)))
+            : { text: await recognizePhoto(f, (p) => setOcrPct(Math.round(p * 100))), lowWords: [] }
           setOcrPct(null)
-          if (ocrText) {
-            setRxText(ocrText); setRxResult(null)
+          if (read.text) {
+            setRxText(read.text); setRxResult(null); setRxLowWords(read.lowWords || [])
+            await loadRxSuggestions(read.text)
             return setRxMsg(`${t('prescription.ocrDone')} ${t('privacy.ocrOnDevice')}`)
           }
         } catch { setOcrPct(null) /* fall through to server upload */ }
@@ -179,7 +188,7 @@ export default function App() {
       const d = await api.prescriptionUpload(f, rxConsent)
       if (d.code === 'rate_limited') return setRxMsg(t('privacy.rateLimited'))
       if (d.error) return setRxMsg(d.error)
-      if (d.text) setRxText(d.text)
+      if (d.text) { setRxText(d.text); await loadRxSuggestions(d.text) }
       setRxResult(null) // names must be checked before explaining
       setRxMsg(d.text
         ? `${t('prescription.medicinesFound', { count: d.count ?? 0 })} ${d.warning || ''}`
@@ -188,6 +197,20 @@ export default function App() {
       setBusy('')
       if (rxFileRef.current) rxFileRef.current.value = ''
     }
+  }
+  // Near-miss medicine names from handwriting OCR: suggestions only.
+  // Nothing is corrected or explained until the user confirms a name
+  // against the paper prescription.
+  async function loadRxSuggestions(text) {
+    try {
+      const d = await api.prescriptionSuggest(text)
+      setRxSuggestions(d.suggestions || [])
+    } catch { setRxSuggestions([]) }
+  }
+  function acceptRxSuggestion(sug) {
+    setRxText((prev) => prev.replace(sug.read_as, sug.use_text || sug.suggestion))
+    setRxSuggestions((prev) => prev.filter((x) => x !== sug))
+    setRxResult(null)
   }
   async function explainRx() {
     setBusy('rx')
@@ -318,6 +341,8 @@ export default function App() {
         <div className="row">
           <label className="check"><input type="checkbox" checked={rxConsent}
             onChange={(e) => setRxConsent(e.target.checked)} /> <small>{t('privacy.consent')}</small></label>
+          <label className="check"><input type="checkbox" checked={rxHandwriting}
+            onChange={(e) => setRxHandwriting(e.target.checked)} /> <small>{t('prescription.handwriting')}</small></label>
           <input type="file" ref={rxFileRef} accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif" aria-label={t('prescription.uploadTitle')} />
           <button disabled={busy === 'rxupload' || !rxConsent} onClick={uploadRx}>{busy === 'rxupload' && ocrPct !== null ? t('privacy.ocrReading', { pct: ocrPct }) : t('prescription.upload')}</button>
         </div>
@@ -328,7 +353,21 @@ export default function App() {
           placeholder={t('prescription.placeholder')} aria-label={t('prescription.textTitle')} />
         <div className="row">
           <button disabled={busy === 'rx' || !rxText.trim()} onClick={explainRx}>{t('prescription.explain')}</button>
+          <button disabled={!rxText.trim()} onClick={() => loadRxSuggestions(rxText)}>{t('prescription.checkNames')}</button>
         </div>
+        {rxLowWords.length > 0 && (
+          <p><small>{t('prescription.lowConfidence', { words: rxLowWords.join(', ') })}</small></p>)}
+        {rxSuggestions.length > 0 && (
+          <div>
+            <p><small>{t('prescription.suggestionsHelp')}</small></p>
+            {rxSuggestions.map((sug, i) => (
+              <div className="row" key={i}>
+                <small>{t('prescription.readAs', { read: sug.read_as, suggestion: sug.suggestion })}
+                  {sug.ambiguous ? ` ${t('prescription.ambiguous', { alternatives: sug.alternatives.join(', ') })}` : ''}</small>
+                <button onClick={() => acceptRxSuggestion(sug)}>{t('prescription.useName', { suggestion: sug.suggestion })}</button>
+                <button onClick={() => setRxSuggestions((prev) => prev.filter((x) => x !== sug))}>{t('prescription.keepName')}</button>
+              </div>))}
+          </div>)}
       </section>
       {rxResult && (
         <section>
