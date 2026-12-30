@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, validateFile } from './api.js'
-import { isImageFile, recognizePhoto, recognizeHandwriting } from './ocr.js'
 import Body3D from './Body3D.jsx'
 
 const DEMO = `Hemoglobin 10.2 g/dL
@@ -54,7 +53,6 @@ export default function App() {
   const [params, setParams] = useState([])
   const [values, setValues] = useState({})
   const [sources, setSources] = useState({})
-  const [ranges, setRanges] = useState({}) // printed reference ranges from the report
   const [text, setText] = useState('')
   const [msg, setMsg] = useState('')
   const [age, setAge] = useState('')
@@ -65,18 +63,11 @@ export default function App() {
   const [result, setResult] = useState(null)
   const [view, setView] = useState('body')
   const [selectedId, setSelectedId] = useState(null)
-  const [sheetH, setSheetH] = useState(440)
-  const [focusId, setFocusId] = useState(null)
+  const [sheetH, setSheetH] = useState(300)
   const [rxText, setRxText] = useState('')
   const [rxMsg, setRxMsg] = useState('')
   const [rxResult, setRxResult] = useState(null)
-  const [rxHandwriting, setRxHandwriting] = useState(true) // doctor handwriting mode
-  const [rxSuggestions, setRxSuggestions] = useState([]) // confirm-first name recovery
-  const [rxLowWords, setRxLowWords] = useState([]) // OCR words read with low confidence
   const [busy, setBusy] = useState('')
-  const [ocrPct, setOcrPct] = useState(null) // on-device photo OCR progress
-  const ageNum = age === '' ? null : Number(age)
-  const ageInvalid = ageNum !== null && (!Number.isFinite(ageNum) || ageNum < 0 || ageNum > 120)
   const [consent, setConsent] = useState(false)
   const [rxConsent, setRxConsent] = useState(false)
   const [savedExists, setSavedExists] = useState(
@@ -93,14 +84,13 @@ export default function App() {
   const nameOf = (id) => (params.find((p) => p.id === id) || {}).name || id
   const unitOf = (id) => (params.find((p) => p.id === id) || {}).unit || ''
   // Never mix one report's values or profile into the next one.
-  const resetReport = () => { setValues({}); setSources({}); setRanges({}); setText(''); setMsg(''); setResult(null); setAge(''); setSex(''); setPregnant(false); setFocusId(null) }
-  const merge = (v, s, r) => { setValues((p) => ({ ...p, ...(v || {}) })); setSources((p) => ({ ...p, ...(s || {}) })); setRanges((p) => ({ ...p, ...(r || {}) })) }
-  const removeValue = (k) => { setValues((p) => { const n = { ...p }; delete n[k]; return n }); setSources((p) => { const n = { ...p }; delete n[k]; return n }); setRanges((p) => { const n = { ...p }; delete n[k]; return n }) }
+  const resetReport = () => { setValues({}); setSources({}); setText(''); setMsg(''); setResult(null); setAge(''); setSex(''); setPregnant(false) }
+  const merge = (v, s) => { setValues((p) => ({ ...p, ...(v || {}) })); setSources((p) => ({ ...p, ...(s || {}) })) }
 
   async function parseText(txt = text) {
     setBusy('parse')
     try {
-      const d = await api.parse(txt); merge(d.values, d.sources, d.ranges)
+      const d = await api.parse(txt); merge(d.values, d.sources)
       setMsg(`${t('add.valuesFound', { count: Object.keys(d.values || {}).length })} ${t('add.confirmNote')}`)
     } catch { setMsg(t('add.apiError')) } finally { setBusy('') }
   }
@@ -112,27 +102,11 @@ export default function App() {
     if (bad) return setMsg(t(bad === 'tooLarge' ? 'privacy.fileTooLarge' : 'privacy.fileType'))
     setBusy('upload')
     try {
-      // Photo: read it on this device first — only the extracted text
-      // is sent for parsing. Server upload is only a fallback.
-      if (isImageFile(f)) {
-        try {
-          setOcrPct(0)
-          const ocrText = await recognizePhoto(f, (p) => setOcrPct(Math.round(p * 100)))
-          setOcrPct(null)
-          if (ocrText) {
-            setText(ocrText)
-            const d = await api.parse(ocrText)
-            merge(d.values, d.sources, d.ranges)
-            const n = Object.keys(d.values || {}).length
-            if (n) return setMsg(`${t('add.valuesFound', { count: n })} ${t('privacy.ocrOnDevice')} ${t('add.confirmNote')}`)
-          }
-        } catch { setOcrPct(null) /* fall through to server upload */ }
-      }
       const d = await api.upload(f, consent)
       if (d.code === 'rate_limited') return setMsg(t('privacy.rateLimited'))
       if (d.error) return setMsg(d.error)
       if (d.text) setText(d.text)
-      merge(d.values, d.sources, d.ranges)
+      merge(d.values, d.sources)
       const n = Object.keys(d.values || {}).length
       setMsg(n
         ? `${t('add.valuesFound', { count: n })} ${d.warning || ''} ${t('add.confirmNote')}`
@@ -144,18 +118,15 @@ export default function App() {
   }
   function addManual() {
     const v = parseFloat(manualVal)
-    if (paramId && !isNaN(v)) { merge({ [paramId]: v }, { [paramId]: '' }); setRanges((p) => { const n = { ...p }; delete n[paramId]; return n }); setManualVal('') }
+    if (paramId && !isNaN(v)) { merge({ [paramId]: v }, { [paramId]: '' }); setManualVal('') }
   }
   // Analysis runs ONLY from the confirm step, after the user checks values.
   async function analyse() {
-    if (ageInvalid) return setMsg(t('profile.ageError'))
     setBusy('analyze')
     try {
-      // Printed reference ranges take priority over typical ranges.
-      const payload = Object.fromEntries(Object.entries(values).map(([k, v]) =>
-        [k, ranges[k] ? { value: v, ref_low: ranges[k].ref_low ?? null, ref_high: ranges[k].ref_high ?? null } : v]))
-      const r = await api.analyze(payload, ageNum, sex || null, pregnant)
-      setResult(r); setSelectedId(r.cards[0]?.id || null); setFocusId(null); setMsg(''); setStep(4)
+      const a = parseFloat(age)
+      const r = await api.analyze(values, isNaN(a) ? null : a, sex || null, pregnant)
+      setResult(r); setSelectedId(r.cards[0]?.id || null); setStep(4)
     } catch { setMsg(t('add.apiError')) } finally { setBusy('') }
   }
   async function uploadRx() {
@@ -166,29 +137,10 @@ export default function App() {
     if (bad) return setRxMsg(t(bad === 'tooLarge' ? 'privacy.fileTooLarge' : 'privacy.fileType'))
     setBusy('rxupload')
     try {
-      // Photo: on-device OCR first; names are shown for checking and
-      // nothing is explained until the user taps Explain.
-      if (isImageFile(f)) {
-        try {
-          setOcrPct(0)
-          // Handwriting mode: multi-pass OCR, best-confidence pass wins.
-          // Either way the text is shown for checking and nothing is
-          // explained until the user confirms names and taps Explain.
-          const read = rxHandwriting
-            ? await recognizeHandwriting(f, (p) => setOcrPct(Math.round(p * 100)))
-            : { text: await recognizePhoto(f, (p) => setOcrPct(Math.round(p * 100))), lowWords: [] }
-          setOcrPct(null)
-          if (read.text) {
-            setRxText(read.text); setRxResult(null); setRxLowWords(read.lowWords || [])
-            await loadRxSuggestions(read.text)
-            return setRxMsg(`${t('prescription.ocrDone')} ${t('privacy.ocrOnDevice')}`)
-          }
-        } catch { setOcrPct(null) /* fall through to server upload */ }
-      }
       const d = await api.prescriptionUpload(f, rxConsent)
       if (d.code === 'rate_limited') return setRxMsg(t('privacy.rateLimited'))
       if (d.error) return setRxMsg(d.error)
-      if (d.text) { setRxText(d.text); await loadRxSuggestions(d.text) }
+      if (d.text) setRxText(d.text)
       setRxResult(null) // names must be checked before explaining
       setRxMsg(d.text
         ? `${t('prescription.medicinesFound', { count: d.count ?? 0 })} ${d.warning || ''}`
@@ -197,20 +149,6 @@ export default function App() {
       setBusy('')
       if (rxFileRef.current) rxFileRef.current.value = ''
     }
-  }
-  // Near-miss medicine names from handwriting OCR: suggestions only.
-  // Nothing is corrected or explained until the user confirms a name
-  // against the paper prescription.
-  async function loadRxSuggestions(text) {
-    try {
-      const d = await api.prescriptionSuggest(text)
-      setRxSuggestions(d.suggestions || [])
-    } catch { setRxSuggestions([]) }
-  }
-  function acceptRxSuggestion(sug) {
-    setRxText((prev) => prev.replace(sug.read_as, sug.use_text || sug.suggestion))
-    setRxSuggestions((prev) => prev.filter((x) => x !== sug))
-    setRxResult(null)
   }
   async function explainRx() {
     setBusy('rx')
@@ -231,31 +169,22 @@ export default function App() {
     setSavedExists(false)
     setMsg(t('privacy.deleted'))
   }
-  // One dot per organ (not one per test): colour = worst severity in the
-  // organ, label carries the test count, tapping lists that organ's tests.
   const markers = useMemo(() => {
     if (!result) return []
-    const order = { critical: 0, attention: 1, borderline: 2, normal: 3 }
-    const groups = new Map()
-    for (const c of result.cards) {
-      const organ = organFor(c)
-      if (!groups.has(organ)) groups.set(organ, [])
-      groups.get(organ).push(c)
-    }
-    return [...groups.entries()].map(([organ, cards]) => {
-      const base = ORGANS[organ]
-      const worst = [...cards].sort((a, b) => order[a.severity] - order[b.severity])[0]
-      return { id: organ, organ: t(`markers.${organ}`), whole: !!base.whole,
-        pos: base.pos, side: base.labelPos[0] < 0 ? 'left' : 'right',
-        count: cards.length, cardIds: cards.map((c) => c.id),
-        name: cards.map((c) => c.name).join(', '),
-        color: STATUS[worst.severity] || '#EAF4FF' }
+    const seen = {}
+    return result.cards.map((c) => {
+      const organ = organFor(c), base = ORGANS[organ]
+      const n = seen[organ] = (seen[organ] || 0) + 1
+      const jitter = [(n - 1) % 3 - 1, Math.floor((n - 1) / 3) % 3 - 1]
+      return { id: c.id, organ: t(`markers.${organ}`), whole: !!base.whole,
+        pos: [base.pos[0] + jitter[0] * .09, base.pos[1] + jitter[1] * .09, base.pos[2]],
+        labelPos: base.labelPos, label: c.id === selectedId || base.whole,
+        name: c.name, value: c.value, unit: c.unit, status: c.severity,
+        color: STATUS[c.severity] || '#EAF4FF' }
     })
-  }, [result, t])
+  }, [result, selectedId, t])
   const selCard = result?.cards.find((c) => c.id === selectedId) || result?.cards[0]
-  const selMarker = selCard ? markers.find((m) => m.id === organFor(selCard)) || null : null
-  const organCards = selCard && result
-    ? result.cards.filter((c) => organFor(c) === organFor(selCard)) : []
+  const selMarker = markers.find((m) => m.id === selCard?.id) || null
 
   const rangeBar = (c) => {
     const span = (c.ref_high ?? c.value) - (c.ref_low ?? 0) || 1
@@ -267,20 +196,12 @@ export default function App() {
         <div className="rangebar" role="img"
           aria-label={`${t('results.normalRange', { low: c.ref_low ?? '—', high: c.ref_high ?? '—', unit: c.unit })}. ${c.value} ${c.unit}. ${statusLabel(c)}`}>
           <div className="range-band" style={{ left: pct(c.ref_low ?? dMin), width: `calc(${pct(c.ref_high ?? dMax)} - ${pct(c.ref_low ?? dMin)})` }} />
-          <div className="range-marker" style={{ left: pct(c.value), background: STATUS[c.severity], boxShadow: `0 0 12px ${STATUS[c.severity]}` }} />
+          <div className="range-marker" style={{ left: pct(c.value), background: STATUS[c.severity] }} />
         </div>
-        {/* Edge numbers sit exactly at the ends of the green normal band,
-            not at the ends of the whole bar. */}
-        <div className="range-labels">
-          {c.ref_low != null && (
-            <span className="range-edge" style={{ left: pct(c.ref_low) }}>{c.ref_low}</span>)}
-          {c.ref_high != null && (
-            <span className="range-edge" style={{ left: pct(c.ref_high) }}>{c.ref_high}</span>)}
-        </div>
-        <div className="range-caption"><small>
-          {t('results.normalRange', { low: c.ref_low ?? '—', high: c.ref_high ?? '—', unit: c.unit })}
-          {c.range_profile ? ` (${c.range_profile === 'printed' ? t('results.printedRange') : t('results.rangeProfile', { profile: c.range_profile })})` : ''}
-        </small></div>
+        <div className="range-labels"><span>{c.ref_low ?? '—'}</span>
+          <span>{t('results.normalRange', { low: c.ref_low ?? '—', high: c.ref_high ?? '—', unit: c.unit })}
+            {c.range_profile ? ` (${c.range_profile === 'printed' ? t('results.printedRange') : t('results.rangeProfile', { profile: c.range_profile })})` : ''}</span>
+          <span>{c.ref_high ?? '—'}</span></div>
       </div>)
   }
   const cardDetail = (c) => (
@@ -291,9 +212,6 @@ export default function App() {
         <ul>{c.possible_reasons.map((x, i) => <li key={i}>{x}</li>)}</ul></>)}
       {c.severity !== 'normal' && c.control?.length > 0 && (<><b>{t('results.nextSteps')}</b>
         <ul>{c.control.map((x, i) => <li key={i}>{x}</li>)}</ul></>)}
-      {c.rag?.text && (<><b>{t('results.ragTitle')}</b>
-        <p>{c.rag.text}</p>
-        <small>{t('results.ragSources')}: {c.rag.citations.map(x => `[${x.n}] ${x.title}`).join(' · ')}</small></>)}
       <b>{t('results.sourceLine')}</b>
       <p><small>{sources[c.id] || t('results.noSource')}</small></p>
     </div>)
@@ -341,10 +259,8 @@ export default function App() {
         <div className="row">
           <label className="check"><input type="checkbox" checked={rxConsent}
             onChange={(e) => setRxConsent(e.target.checked)} /> <small>{t('privacy.consent')}</small></label>
-          <label className="check"><input type="checkbox" checked={rxHandwriting}
-            onChange={(e) => setRxHandwriting(e.target.checked)} /> <small>{t('prescription.handwriting')}</small></label>
           <input type="file" ref={rxFileRef} accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif" aria-label={t('prescription.uploadTitle')} />
-          <button disabled={busy === 'rxupload' || !rxConsent} onClick={uploadRx}>{busy === 'rxupload' && ocrPct !== null ? t('privacy.ocrReading', { pct: ocrPct }) : t('prescription.upload')}</button>
+          <button disabled={busy === 'rxupload' || !rxConsent} onClick={uploadRx}>{t('prescription.upload')}</button>
         </div>
         {rxMsg && <p role="status"><small>{rxMsg}</small></p>}
       </section>
@@ -353,21 +269,7 @@ export default function App() {
           placeholder={t('prescription.placeholder')} aria-label={t('prescription.textTitle')} />
         <div className="row">
           <button disabled={busy === 'rx' || !rxText.trim()} onClick={explainRx}>{t('prescription.explain')}</button>
-          <button disabled={!rxText.trim()} onClick={() => loadRxSuggestions(rxText)}>{t('prescription.checkNames')}</button>
         </div>
-        {rxLowWords.length > 0 && (
-          <p><small>{t('prescription.lowConfidence', { words: rxLowWords.join(', ') })}</small></p>)}
-        {rxSuggestions.length > 0 && (
-          <div>
-            <p><small>{t('prescription.suggestionsHelp')}</small></p>
-            {rxSuggestions.map((sug, i) => (
-              <div className="row" key={i}>
-                <small>{t('prescription.readAs', { read: sug.read_as, suggestion: sug.suggestion })}
-                  {sug.ambiguous ? ` ${t('prescription.ambiguous', { alternatives: sug.alternatives.join(', ') })}` : ''}</small>
-                <button onClick={() => acceptRxSuggestion(sug)}>{t('prescription.useName', { suggestion: sug.suggestion })}</button>
-                <button onClick={() => setRxSuggestions((prev) => prev.filter((x) => x !== sug))}>{t('prescription.keepName')}</button>
-              </div>))}
-          </div>)}
       </section>
       {rxResult && (
         <section>
@@ -408,7 +310,7 @@ export default function App() {
             onChange={(e) => setConsent(e.target.checked)} /> <small>{t('privacy.consent')}</small></label>
           <div className="row">
             <input type="file" ref={fileRef} accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif" aria-label={t('add.uploadTitle')} />
-            <button disabled={busy === 'upload' || !consent} onClick={uploadFile}>{busy === 'upload' && ocrPct !== null ? t('privacy.ocrReading', { pct: ocrPct }) : t('add.upload')}</button>
+            <button disabled={busy === 'upload' || !consent} onClick={uploadFile}>{t('add.upload')}</button>
           </div>
         </section>
         <section className="card"><b>{t('add.pasteTitle')}</b>
@@ -433,7 +335,7 @@ export default function App() {
             {Object.entries(values).length
               ? Object.entries(values).map(([k, v]) => (
                 <button key={k} className="badge picked" aria-label={t('add.remove', { name: nameOf(k) })}
-                  onClick={() => removeValue(k)}>
+                  onClick={() => setValues((p) => { const n = { ...p }; delete n[k]; return n })}>
                   {nameOf(k)}: {v} {unitOf(k)} ×</button>))
               : <small>{t('add.noValues')}</small>}
           </div>
@@ -450,8 +352,7 @@ export default function App() {
         <section className="card">
           <div className="row">
             <label>{t('profile.age')}<br />
-              <input type="number" min="0" max="120" step="1" value={age}
-                aria-invalid={ageInvalid} aria-describedby={ageInvalid ? 'age-error' : undefined}
+              <input type="number" min="0" max="120" value={age}
                 onChange={(e) => setAge(e.target.value)} /></label>
             <label>{t('profile.sex')}<br />
               <select value={sex} onChange={(e) => setSex(e.target.value)}>
@@ -462,9 +363,8 @@ export default function App() {
             <label className="check"><input type="checkbox" checked={pregnant}
               onChange={(e) => setPregnant(e.target.checked)} /> {t('profile.pregnant')}</label>
           </div>
-          {ageInvalid && <p id="age-error" role="alert"><small>{t('profile.ageError')}</small></p>}
         </section>
-        <button className="primary" disabled={ageInvalid} onClick={() => setStep(3)}>{t('app.continue')}</button>
+        <button className="primary" onClick={() => setStep(3)}>{t('app.continue')}</button>
         {safety}
       </>)}
 
@@ -475,12 +375,11 @@ export default function App() {
           {Object.entries(values).map(([k, v]) => (
             <div className="confirm-row" key={k}>
               <div><b>{nameOf(k)}</b><br />
-                <small>{sources[k] ? `${t('confirm.source')}: “${sources[k]}”` : t('confirm.manualSource')}</small>
-                {ranges[k] && <><br /><small>{t('confirm.printedRange', { low: ranges[k].ref_low ?? '—', high: ranges[k].ref_high ?? '—', unit: unitOf(k) })}</small></>}</div>
+                <small>{sources[k] ? `${t('confirm.source')}: “${sources[k]}”` : t('confirm.manualSource')}</small></div>
               <label><input type="number" step="any" value={v} aria-label={nameOf(k)}
                 onChange={(e) => setValues((p) => ({ ...p, [k]: parseFloat(e.target.value) }))} /> {unitOf(k)}</label>
               <button className="ghost" aria-label={t('add.remove', { name: nameOf(k) })}
-                onClick={() => removeValue(k)}>×</button>
+                onClick={() => setValues((p) => { const n = { ...p }; delete n[k]; return n })}>×</button>
             </div>))}
         </section>
         <button className="primary" disabled={busy === 'analyze' || !Object.keys(values).length || !Object.values(values).every(Number.isFinite)} onClick={analyse}>
@@ -506,16 +405,16 @@ export default function App() {
           <section className="hero">
             <p className="hero-sub">{t('results.dragHint')}</p>
             <div className="hero-canvas">
-              <Body3D markers={markers} selected={selMarker} focus={markers.find((m) => m.id === focusId) || null} reducedMotion={reducedMotion}
+              <Body3D markers={markers} selected={selMarker} reducedMotion={reducedMotion}
                 loadingLabel={t('app.bodyLoading')}
-                onSelect={(m) => { if (m) { setSelectedId(m.cardIds[0]); setFocusId(m.id); setSheetH((h) => Math.max(h, 440)) } else setFocusId(null) }} />
+                onSelect={(m) => { if (m) { setSelectedId(m.id); setSheetH((h) => Math.max(h, 300)) } }} />
             </div>
             <div className="sheet" style={{ height: sheetH }}>
               <div className="sheet-handle" role="slider" aria-label={t('results.dragSheet')}
                 aria-valuenow={sheetH} tabIndex={0}
-                onKeyDown={(e) => setSheetH((h) => Math.max(220, Math.min(680, h + (e.key === 'ArrowUp' ? 40 : e.key === 'ArrowDown' ? -40 : 0))))}
+                onKeyDown={(e) => setSheetH((h) => Math.max(180, Math.min(560, h + (e.key === 'ArrowUp' ? 40 : e.key === 'ArrowDown' ? -40 : 0))))}
                 onPointerDown={(e) => { dragRef.current = { y: e.clientY, h: sheetH }; e.currentTarget.setPointerCapture(e.pointerId) }}
-                onPointerMove={(e) => { if (dragRef.current) setSheetH(Math.max(220, Math.min(680, dragRef.current.h + dragRef.current.y - e.clientY))) }}
+                onPointerMove={(e) => { if (dragRef.current) setSheetH(Math.max(180, Math.min(560, dragRef.current.h + dragRef.current.y - e.clientY))) }}
                 onPointerUp={() => { dragRef.current = null }} />
               <div className="sheet-head"><div>
                 <small style={{ color: STATUS[selCard.severity] }}>{t(`markers.${organFor(selCard)}`)} · {statusLabel(selCard)}</small>
@@ -525,13 +424,10 @@ export default function App() {
               <small>{trend(selCard)}</small>
               {rangeBar(selCard)}
               {cardDetail(selCard)}
-              {organCards.length > 1 && (
-                <div className="organ-tests" aria-label={t(`markers.${organFor(selCard)}`)}>
-                  {organCards.map((c) => (
-                    <button key={c.id} className="ghost" style={{ borderColor: STATUS[c.severity] }}
-                      aria-pressed={c.id === selCard.id} onClick={() => setSelectedId(c.id)}>
-                      {c.name}: {c.value} {c.unit} · {statusLabel(c)}</button>))}
-                </div>)}
+              <div className="row">{result.cards.map((c) => (
+                <button key={c.id} className="ghost" style={{ borderColor: STATUS[c.severity] }}
+                  aria-pressed={c.id === selCard.id} onClick={() => setSelectedId(c.id)}>
+                  {c.name}: {statusLabel(c)}</button>))}</div>
             </div>
           </section>)}
 
@@ -550,7 +446,7 @@ export default function App() {
             {t('results.save')}</button>
           {savedExists && (
             <button className="ghost" onClick={deleteSaved}>{t('privacy.deleteSaved')}</button>)}
-          <button className="ghost" onClick={() => { setResult(null); setValues({}); setSources({}); setRanges({}); setText(''); setStep(1) }}>
+          <button className="ghost" onClick={() => { setResult(null); setValues({}); setSources({}); setText(''); setStep(1) }}>
             {t('results.startAgain')}</button>
         </div>
         {msg && <p role="status"><small>{msg}</small></p>}
